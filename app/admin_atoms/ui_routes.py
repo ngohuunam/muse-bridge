@@ -1,0 +1,251 @@
+"""Atom giao diện Web Dashboard (/ui) và các endpoint Admin API (/ui/api/*)."""
+from __future__ import annotations
+
+import html
+from pathlib import Path
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+from app.config import BASE_DIR
+
+_UI_HTML_PATH = BASE_DIR / "app" / "static" / "index.html"
+
+
+def _load_ui_html() -> str:
+    return _UI_HTML_PATH.read_text(encoding="utf-8")
+
+
+ADMIN_UI_HTML = _load_ui_html() if _UI_HTML_PATH.is_file() else ""
+
+
+def _err(exc: Exception, status_code: int = 400) -> JSONResponse:
+    return JSONResponse({"error": str(exc)}, status_code=status_code)
+
+
+async def _json_body(request: Request) -> dict[str, Any]:
+    raw = await request.body()
+    if not raw.strip():
+        return {}
+    data = await request.json()
+    if not isinstance(data, dict):
+        raise ValueError("JSON body must be an object")
+    return data
+
+
+def register_admin_routes(mcp_instance: FastMCP) -> None:
+    """Đăng ký trang /ui (nạp từ app/static/index.html) và các endpoint Admin API lên FastMCP."""
+
+    @mcp_instance.custom_route("/", methods=["GET"])
+    async def _root_redirect(_request: Request) -> RedirectResponse:
+        return RedirectResponse(url="/ui", status_code=307)
+
+    @mcp_instance.custom_route("/ui", methods=["GET"])
+    async def _ui_page(request: Request) -> HTMLResponse:
+        import app.config as _cfg_mod
+
+        html_text = _load_ui_html()
+        client_host = request.client.host if request.client else ""
+        host_name = (request.headers.get("host") or "").split(":", 1)[0].lower()
+        is_direct_local = (
+            client_host in ("127.0.0.1", "::1", "testclient")
+            and host_name in ("127.0.0.1", "localhost", "[::1]")
+            and not request.headers.get("x-forwarded-for")
+            and request.headers.get("sec-fetch-site", "").lower() != "cross-site"
+        )
+        local_tok = (_cfg_mod.settings.token or "").strip() if is_direct_local else ""
+        if local_tok:
+            escaped = html.escape(local_tok, quote=True)
+            html_text = html_text.replace("<body>", f'<body data-local-token="{escaped}">', 1)
+        return HTMLResponse(html_text, headers={"Cache-Control": "no-store"})
+
+    @mcp_instance.custom_route("/favicon.ico", methods=["GET"])
+    async def _favicon(_request: Request) -> Response:
+        return Response(status_code=204)
+
+    async def _get_state(_request: Request) -> JSONResponse:
+        import app.config as _cfg_mod
+        from app.admin_atoms.domain_and_funnel import detect_tailscale_info
+        from app.admin_atoms.profiles_and_browser import ensure_default_profiles
+        from app.admin_atoms.sandbox_and_backups import list_discovered_repos, query_audit_logs
+
+        cfg = _cfg_mod.settings
+        ensure_default_profiles(cfg)
+        ts_info = detect_tailscale_info()
+        audit_info = query_audit_logs(limit=25)
+        return JSONResponse({
+            "version": _cfg_mod.VERSION,
+            "host": cfg.host,
+            "port": cfg.port,
+            "tailscale_domain": cfg.tailscale_domain,
+            "allowed_hosts": list(cfg.allowed_hosts),
+            "read_roots": list(cfg.read_roots),
+            "write_roots": list(cfg.write_roots),
+            "denied_repos": list(cfg.denied_repos),
+            "default_profile": cfg.default_profile,
+            "profiles": list(cfg.profiles),
+            "rate_limit_per_minute": cfg.rate_limit_per_minute,
+            "max_auth_failures": cfg.max_auth_failures,
+            "auth_lockout_seconds": cfg.auth_lockout_seconds,
+            "max_backups": cfg.max_backups,
+            "tailscale": ts_info,
+            "discovered_repos": list_discovered_repos(cfg),
+            "stats": audit_info["stats"],
+            "locked_ips": audit_info["locked_ips"],
+        })
+
+    async def _post_domain(request: Request) -> JSONResponse:
+        from app.admin_atoms.domain_and_funnel import update_tailscale_domain
+
+        try:
+            body = await _json_body(request)
+            return JSONResponse(update_tailscale_domain(
+                domain=body.get("domain"),
+                auto_detect=bool(body.get("auto_detect", False)),
+                extra_hosts=body.get("extra_hosts"),
+            ))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_funnel(request: Request) -> JSONResponse:
+        from app.admin_atoms.domain_and_funnel import control_funnel
+
+        try:
+            body = await _json_body(request)
+            return JSONResponse(control_funnel(str(body.get("target", "mcp")), bool(body.get("enable", True))))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_sandbox(request: Request) -> JSONResponse:
+        from app.admin_atoms.sandbox_and_backups import update_sandbox_config
+
+        try:
+            return JSONResponse(update_sandbox_config(await _json_body(request)))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_rotate(_request: Request) -> JSONResponse:
+        from app.admin_atoms.domain_and_funnel import rotate_bridge_token
+
+        try:
+            return JSONResponse(rotate_bridge_token())
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_kill(request: Request) -> JSONResponse:
+        from app.admin_atoms.domain_and_funnel import execute_kill_switch
+
+        try:
+            body = await _json_body(request)
+            return JSONResponse(execute_kill_switch(bool(body.get("rotate_token", True))))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_unlock(request: Request) -> JSONResponse:
+        from app.admin_atoms.sandbox_and_backups import unlock_client_ip
+
+        try:
+            body = await _json_body(request)
+            return JSONResponse(unlock_client_ip(str(body.get("ip", ""))))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _get_logs(request: Request) -> JSONResponse:
+        from app.admin_atoms.sandbox_and_backups import query_audit_logs
+
+        qp = request.query_params
+        return JSONResponse(query_audit_logs(
+            limit=int(qp.get("limit", "100")),
+            status_filter=qp.get("status", ""),
+            tool_filter=qp.get("tool", ""),
+            search=qp.get("search", ""),
+        ))
+
+    async def _get_backups(request: Request) -> JSONResponse:
+        from app.admin_atoms.sandbox_and_backups import list_and_preview_backups
+
+        try:
+            return JSONResponse(list_and_preview_backups(request.query_params.get("preview")))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_restore(request: Request) -> JSONResponse:
+        from app.admin_atoms.sandbox_and_backups import restore_backup_file
+
+        try:
+            body = await _json_body(request)
+            return JSONResponse(restore_backup_file(str(body.get("backup_name", "")), str(body.get("target_path", ""))))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_profiles(request: Request) -> JSONResponse:
+        from app.admin_atoms.profiles_and_browser import upsert_profile
+
+        try:
+            return JSONResponse(upsert_profile(await _json_body(request)))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_profiles_toggle(request: Request) -> JSONResponse:
+        from app.admin_atoms.profiles_and_browser import toggle_profile_state
+
+        try:
+            body = await _json_body(request)
+            return JSONResponse(toggle_profile_state(str(body.get("id", "")), body))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _post_profiles_delete(request: Request) -> JSONResponse:
+        from app.admin_atoms.profiles_and_browser import delete_profile
+
+        try:
+            body = await _json_body(request)
+            return JSONResponse(delete_profile(str(body.get("id", ""))))
+        except Exception as exc:
+            return _err(exc)
+
+    async def _get_browse(request: Request) -> JSONResponse:
+        from app.admin_atoms.profiles_and_browser import browse_directories
+
+        try:
+            return JSONResponse(browse_directories(request.query_params.get("path")))
+        except Exception as exc:
+            return _err(exc)
+
+    for path, handler, methods in (
+        ("/ui/api/state", _get_state, ["GET"]),
+        ("/api/admin/state", _get_state, ["GET"]),
+        ("/ui/api/domain", _post_domain, ["POST"]),
+        ("/api/admin/domain", _post_domain, ["POST"]),
+        ("/ui/api/funnel", _post_funnel, ["POST"]),
+        ("/api/admin/funnel", _post_funnel, ["POST"]),
+        ("/ui/api/sandbox", _post_sandbox, ["POST"]),
+        ("/api/admin/sandbox", _post_sandbox, ["POST"]),
+        ("/ui/api/profiles", _post_profiles, ["POST"]),
+        ("/api/admin/profiles", _post_profiles, ["POST"]),
+        ("/ui/api/profiles/toggle", _post_profiles_toggle, ["POST"]),
+        ("/api/admin/profiles/toggle", _post_profiles_toggle, ["POST"]),
+        ("/ui/api/profiles/delete", _post_profiles_delete, ["POST"]),
+        ("/api/admin/profiles/delete", _post_profiles_delete, ["POST"]),
+        ("/ui/api/browse", _get_browse, ["GET"]),
+        ("/api/admin/browse", _get_browse, ["GET"]),
+        ("/ui/api/token/rotate", _post_rotate, ["POST"]),
+        ("/api/admin/token/rotate", _post_rotate, ["POST"]),
+        ("/ui/api/kill-switch", _post_kill, ["POST"]),
+        ("/api/admin/kill-switch", _post_kill, ["POST"]),
+        ("/ui/api/unlock-ip", _post_unlock, ["POST"]),
+        ("/api/admin/unlock-ip", _post_unlock, ["POST"]),
+        ("/ui/api/logs", _get_logs, ["GET"]),
+        ("/api/admin/logs", _get_logs, ["GET"]),
+        ("/ui/api/backups", _get_backups, ["GET"]),
+        ("/api/admin/backups", _get_backups, ["GET"]),
+        ("/ui/api/backups/restore", _post_restore, ["POST"]),
+        ("/api/admin/backups/restore", _post_restore, ["POST"]),
+    ):
+        mcp_instance.custom_route(path, methods=methods)(handler)
+
+    from app.admin_atoms.agent_kit_and_rest import register_agent_kit_routes
+
+    register_agent_kit_routes(mcp_instance)

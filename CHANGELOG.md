@@ -1,0 +1,115 @@
+# Changelog — `muse-bridge`
+
+Mọi thay đổi quan trọng của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
+
+## [0.4.0] - 2026-11-18
+
+### Added
+- Triển khai **Universal Multi-Agent Kit** hỗ trợ đồng thời **Cách 1 (MCP + OpenAPI/REST)** và **Cách 2 (Web Chat `gemini.google.com` Chrome Bridge + `SKILL.md`)**:
+  - Atom mới `app/admin_atoms/agent_kit_and_rest.py` (`231` dòng): `execute_rest_tool`, `build_openapi_spec` (`OpenAPI 3.1.0` tại `GET /ui/api/openapi.json` & `/openapi.json`), `build_agent_skill_markdown` (`GET /ui/api/skill.md`), `build_userscript_js` (`GET /ui/api/userscript.user.js`), `register_agent_kit_routes` (`POST /ui/api/tools` và `POST /ui/api/tools/{tool_name}` cho đủ 9 tools).
+  - Bổ sung CORS & Private Network Access (`OPTIONS -> 204`, `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Private-Network: true`) trong `app/auth.py` (`90` dòng) và `app/auth_atoms/token_and_rate.py` (`126` dòng); đăng ký route qua `app/admin_atoms/ui_routes.py` (`231` dòng).
+  - Tạo tài liệu Skill nguồn sự thật `docs/AGENT-SKILL.md` (gồm **Giao thức Hội thoại Bắt tay & Tự chẩn đoán kiểu Muse** + quy trình 4 bước & bảng xử lý lỗi `SAI-01`–`SAI-14`) kèm con trỏ `~/.gemini/config/skills/muse-bridge/SKILL.md`.
+  - Tạo **Chrome Extension MV3 (`browser-bridge/`)** (`manifest.json`, `background.js`, `content.js`, `popup.html`, `popup.js`) và Tampermonkey Userscript (`app/static/muse-bridge.user.js`) vượt CSP của `gemini.google.com`, `aistudio.google.com`, `chatgpt.com`, `claude.ai`, `chat.deepseek.com`, `grok.com` để tự bắt khối `bridge-call`, JSON phẳng `{"tool":"...","path":...}`, và thẻ `[MUSE_BRIDGE_CALL tool="..."]...[/MUSE_BRIDGE_CALL]` (cắt sạch nhãn `json / Sao chép mã` của ChatGPT, ghép `<code>` nằm giữa cặp thẻ `[MUSE_BRIDGE_CALL]`, lưu `sessionStorage` + chỉ Auto-Run trên tin nhắn cuối cùng để không chạy lại lệnh cũ khi F5, bỏ qua khung chat user), gọi `/ui/api/tools` và chèn `[MUSE_BRIDGE_RESULT]` vào ô chat.
+  - Nâng cấp Web UI `app/static/index.html` với **Bộ Kết Nối Đa Agent** (3 tab Gemini.com / MCP / OpenAPI) kèm nút Copy/Tải `SKILL.md` và `muse-bridge.user.js`.
+  - Viết lại hoàn chỉnh `README.md` thành tài liệu hướng dẫn từ A–Z (cài đặt, lấy token `.env`, kết nối Muse AI MCP, ChatGPT Actions OpenAPI, `gemini.google.com` Chrome Extension/Userscript, quản lý `@profiles` trên Web UI `/ui`, Backup/Kill Switch).
+- Nâng hằng số `VERSION = "0.4.0"` trong `app/config.py` và bổ sung test `test_universal_rest_tools_openapi_and_skill_kit` trong `tests/test_admin_ui_and_api.py`.
+
+### Fixed
+- Khắc phục triệt để lỗi đăng nhập trên Web UI (`/ui`) khi dán nội dung `.env` (dán cả dòng/nhiều dòng hoặc copy thiếu 16 ký tự cuối) và lỗi tự khoá IP `127.0.0.1` (`429 ip_locked`) (`SAI-13`):
+  - Chuẩn hoá token (`_clean_token_value` trong `app/auth_atoms/token_and_rate.py` `157` dòng, `cleanTok` trong `app/static/index.html` và `browser-bridge/popup.js`) tự trích `MUSE_BRIDGE_TOKEN=` từ chuỗi `.env` nhiều dòng, cắt `Bearer `, dấu nháy và khoảng trắng.
+  - Tự động nạp token hợp lệ (`<body data-local-token="...">`) **chỉ** khi truy cập trực tiếp từ loopback (`127.0.0.1` / `localhost`, không có `X-Forwarded-For`, `Sec-Fetch-Site != cross-site`) kèm `Cache-Control: no-store` trong `app/admin_atoms/ui_routes.py` (`251` dòng) và tắt `Access-Control-Allow-Origin: *` trên HTML `/` & `/ui` (`token_and_rate.py`).
+  - Thêm nút **`📋 Copy Token`** trên thanh tiêu đề `/ui`, nút `👁` ẩn/hiện token, và cảnh báo rõ số ký tự thực tế nếu nhập thiếu (cần đủ `64` ký tự hex).
+  - Miễn auth cho `GET /favicon.ico` (`204 No Content`), tuần tự hoá `loadState()` trước `loadLogs()`/`loadBackups()` trong `loadAll()`, và cho phép token hợp lệ từ loopback tự mở khoá (`app/auth.py` `88` dòng).
+- Vá lỗi Web AI tự suy diễn tên tool/tham số alias (`repo_search`/`query` → `repo_grep`/`pattern`) & lỗi regex single-backslash trong JSON (**`v0.4.6`** — `app/admin_atoms/agent_kit_and_rest.py` `275` dòng, `browser-bridge/content.js`, `browser-bridge/manifest.json` `0.4.6`, `app/static/muse-bridge.user.js` `@version 0.4.6`, `tests/test_admin_ui_and_api.py`):
+  - **Backend (`agent_kit_and_rest.py`):** Bổ sung `_TOOL_ALIASES`, `_PARAM_ALIASES` và `_normalize_tool_and_args(tool_name, arguments)` ở đầu `execute_rest_tool` để tự ánh xạ `repo_search`/`search`/`grep`/`find_in_files` → `repo_grep`, `list_files`/`ls`/`dir` → `repo_list`, `read_file`/`cat`/`view_file` → `repo_read`, `write_file` → `repo_write`, `edit_file`/`replace`/`str_replace` → `repo_replace`, `apply_patch`/`patch` → `repo_patch`, `git_status`/`status` → `repo_status`, `git_diff`/`diff` → `repo_diff`, `run_tests`/`pytest`/`test` → `repo_test` cùng các tham số alias (`query`/`regex` → `pattern`, `file_path`/`directory` → `path`, `old_str`/`new_str` → `old`/`new`, `limit` → `max_results`/`max_entries`...).
+  - **Extension/Userscript (`content.js` & `muse-bridge.user.js` `v0.4.6`):** Đồng bộ `TOOL_ALIASES` + `normalizeToolAndArgs`, mở rộng `inferToolFromObj`/`parseCallText`/`extractSpecsFromText`/`parseCallBlock` để nhận diện alias trong cả `obj.arguments`/`obj.args` (như `{"tool":"repo_search","arguments":{"path":"...","query":"..."}}`) và chuẩn hoá regex escape không hợp lệ (`\[`, `\]`, `\s`, `\d`...) trong nhánh fallback `sanitizeJsonControls`.
+- Vá lỗi Extension/Userscript bấm nhầm nút `...` ở lịch sử chat bên trái & tăng cường nhận diện nút Gửi cho `claude.com` (**`v0.4.5`** — `browser-bridge/content.js`, `browser-bridge/manifest.json` `0.4.5`, `app/static/muse-bridge.user.js` `@version 0.4.5`):
+  - Cô lập hoàn toàn `tryClickSend(composerEl, attempt)` vào vùng `findComposerBox(composerEl)` (tối đa 5 cấp cha `< 520px`, ưu tiên `<form>`/`<fieldset>`, loại bỏ hoàn toàn `document.querySelectorAll` toàn trang để tránh selector `[aria-label*="Gửi" i]` bấm nhầm vào dòng lịch sử chat có chữ *"gửi"* ở sidebar như `"Hermes agent gửi hình ảnh tới..."`).
+  - Hỗ trợ nút gửi dạng icon `↵` không có label `"Send"`/`"Gửi"` bằng quy trình 2 bước: Bước 1 tìm nút gửi tường minh (`data-testid="send-button"`, `.send-button`, `type="submit"`, `aria-label^="Send"/"Submit"/"Gửi"`) loại trừ nút tiện ích (`isNonSendUtilBtn`); Bước 2 dispatch `KeyboardEvent('Enter')` (`keydown`/`keypress`/`keyup`) trên `composerEl`, nếu sau `220ms` vẫn còn `[MUSE_BRIDGE_RESULT` mới click nút `<button>` cuối cùng không phải nút tiện ích trong `composerBox`.
+  - Bổ sung `isInLeftSidebar(el)` theo hình học `getBoundingClientRect().right <= window.innerWidth * 0.5` (kèm ngưỡng `clientWidth > 380`) vào `findScrollParent` và `findComposerBox` để chống cuộn hoặc bấm nhầm vào thanh lịch sử chat bên trái (`Chats and tasks`).
+- Bổ sung hỗ trợ chuyên biệt cho **`claude.ai` / `claude.com`** & nâng Extension/Userscript lên **`v0.4.4`** (`browser-bridge/content.js`, `browser-bridge/manifest.json` `0.4.4`, `app/static/muse-bridge.user.js` `@version 0.4.4` & `app/static/index.html`):
+  - Bổ sung domain `https://claude.com/*` (bên cạnh `https://claude.ai/*`) trong `manifest.json` và `@match` của `muse-bridge.user.js`.
+  - Bổ sung selector tin nhắn Claude (`[data-testid="user-message"]`, `.font-user-message` vào `isUserNode`/`TURN_SEL`; `.font-claude-message`, `.font-claude-response`, `[data-testid="assistant-message"]` vào `findMsgRoots`/`ASST_SEL`/`findScrollParent`) kèm `fieldset div[contenteditable="true"]` trong `findComposer()`.
+  - Nâng cấp prompt tại **Tab 2 (`MCP`)** & **Tab 3 (`OpenAPI`)** trên `app/static/index.html` bổ sung chỉ dẫn tự fallback sang Chế độ B (`bridge-call`) ngay nếu phiên chat không thấy native tool `repo_list`.
+- Sửa lỗi tự cuộn nhầm thanh lịch sử chat bên trái trên `gemini.google.com` & nâng Extension/Userscript lên **`v0.4.3`** (`browser-bridge/content.js`, `browser-bridge/manifest.json` `0.4.3`, `app/static/muse-bridge.user.js` `@version 0.4.3`):
+  - Bổ sung `SIDEBAR_SEL` (`nav, aside, mat-sidenav, bard-sidenav, [role="navigation"], *sidebar*, *sidenav*`) và lọc `clientWidth > 300` trong `findScrollParent` / `scrollChatToBottom` để loại trừ tuyệt đối thẻ `<infinite-scroller>` của thanh lịch sử chat bên trái, luôn dò ngược từ tin nhắn Assistant cuối cùng lên đúng khung cuộn cuộc hội thoại chính (`chat-window infinite-scroller`).
+- Nâng cấp Chrome Extension & Userscript lên **`v0.4.2`** (`browser-bridge/content.js`, `browser-bridge/manifest.json` `0.4.2`, `app/static/muse-bridge.user.js` `@version 0.4.2`) cùng `docs/AGENT-SKILL.md` và `app/static/index.html` để giải quyết triệt để **Auto-Run 100%** và lỗi **trang chat mất tự cuộn xuống khi AI đang trả lời**:
+  - Thêm `isAiStreaming()` kiểm tra nút dừng stream (`Stop streaming`) & chu kỳ ổn định 700ms của tin nhắn cuối: trì hoãn gắn `.mb-call-bar` cho tới khi AI gõ xong để không làm giật `scrollHeight` làm tắt chế độ auto-scroll của `chatgpt.com`/`gemini.google.com`.
+  - Thêm `scrollChatToBottom()` tự dò đúng khung cuộn `overflow-y: auto/scroll` (React scroll container trên ChatGPT, `infinite-scroller` trên Gemini) để cuộn xuống đáy khi gắn nút mới, khi `Auto-Run` chạy, và ngay sau khi gửi `[MUSE_BRIDGE_RESULT]`.
+  - Sửa `getMsgContext` dùng ID lượt đối thoại `turn:a<N>:u<M>` (cho phép tự chạy lại `repo_read` ở lượt mới nhưng không chạy lại khi `F5`), và thêm `tryClickSend()` thử bấm nút Send tối đa 10 lần sau khi nút `Stop` biến mất.
+  - Cập nhật `docs/AGENT-SKILL.md` & `renderAgentGuide()` trong `app/static/index.html` với **4 Quy Tắc Vàng Cho Web Chat (`Chế độ B`)**: bọc code fence đặt ở cuối cùng tin nhắn (không viết chữ phía sau), mỗi lượt 1 lệnh, `repo_replace` chỉ neo 1–2 dòng, và gặp `[sha256_mismatch]` thì gọi lại `repo_read`.
+- Khắc phục triệt để lỗi nút **`▶ Chạy trên máy (repo_read)`** không hiện, bị biến mất sau khi `F5`, hoặc chạy lại nhầm `repo_list` cũ ở đầu hội thoại trên `chatgpt.com` (`browser-bridge/content.js`, `browser-bridge/manifest.json` `0.4.1` & `app/static/muse-bridge.user.js` `@version 0.4.1`):
+  - Chuyển sang kiểm tra sự tồn tại thực tế của `.mb-call-bar[data-mb-key]` ngay trong DOM thay vì chỉ nhớ `msgRoot._mbTags` / `el.dataset.mbHooked` trong RAM, tự động gắn lại ngay lập tức khi React hydration / re-render trên `chatgpt.com` xoá node chèn vào `.markdown`, kèm Pass 3 quét trực tiếp `p, pre, blockquote` chứa `[MUSE_BRIDGE_CALL`.
+  - Bổ sung `isStrictlyLatestAssistantTurn` (kiểm tra `Node.DOCUMENT_POSITION_FOLLOWING` với các turn hội thoại phía sau + vị trí `[MUSE_BRIDGE_RESULT`) và `findLatestSpecAcrossPage` (quét ngược từ tin nhắn cuối cùng lên, loại `[MUSE_BRIDGE_RESULT`) để `Auto-Run` và nút **`▶ Chạy: <tool>`** / **`▶ Chạy lệnh cuối`** không bao giờ chạy nhầm lệnh cũ khi `F5`.
+  - Chuẩn hoá dấu ngoặc kép cong (`“...”`), khoảng trắng không ngắt (`\u00a0`), zero-width spaces, dùng parser cân bằng ngoặc `{...}` (`sanitizeJsonControls` tự escape `\r`/`\n`/`\t` nằm trong chuỗi JSON), `readNodeTextWithBackticks` khôi phục dấu `` ` `` của thẻ inline `<code>`, hỗ trợ `[MUSE_BRIDGE_CALL]` chưa đóng thẻ, suy luận tự động tên tool từ JSON arguments (`{"path": "..."}` → `repo_read`, v.v.), và hiển thị nhãn **`🔌 Muse Bridge v0.4.1`** trên widget góc phải dưới để nhận biết ngay bản mới sau khi Reload Extension.
+- Hỗ trợ LLM web chat gọi `repo_replace` linh hoạt và an toàn hơn (`app/tool_atoms/write_tools.py` `249` dòng & `tests/test_write_and_exec_tools.py`):
+  - Bổ sung tham số `content: str | None = None` cho `repo_replace` làm fallback ghi toàn tệp (vẫn bắt buộc `expected_sha256` khớp với đĩa và lưu backup snapshot).
+  - Bổ sung cơ chế khôi phục an toàn khi Markdown web chat lược mất dấu `` ` `` ở tham số `old` (chỉ áp dụng khi `len(old) >= 16`, `working.replace("`", "") == old.replace("`", "")` và `new.startswith(old)` — giữ nguyên toàn bộ backtick gốc trong file và chỉ nối hậu tố mới).
+  - Nghiệm thu `repo_replace` từ ChatGPT trên `D:\Code\smart-ai-router\museai.md` thành công (`14` dòng, `1492` bytes, `new_sha256: 44838cd294bc7ce27c6086ba7d86468ce52425b4fdee18062b23615eed1fba3d`, backup `20261118_090737_483235_50a9c6a4_museai.md`).
+- Khắc phục lỗi `repo_patch` (`SAI-14`) do Muse AI phát hiện khi áp unified diff có dòng context trên Windows:
+  - Trong `app/tool_atoms/write_tools.py` (`231` dòng): tự bổ sung `\n` cuối diff, chuẩn hoá diff `\r\n -> \n`, gọi `git -c core.autocrlf=false apply --ignore-space-change --recount --whitespace=nowarn -` và khôi phục chuẩn xuống dòng `CRLF`/`LF` gốc trước khi tính `new_sha256` (bổ sung test LF/CRLF vào `tests/test_write_and_exec_tools.py`).
+
+### Verified
+- Chạy full test suite `python -m pytest -v`: **33/33 PASSED** (`25.50s`, 0 skipped, 0 errors, gồm cả alias REST tool `repo_search` → `repo_grep`), `sync_repo_rules.py --check` (`REPO_RULES_SYNC_OK`) và `check_atomic_arch.py --strict-code --require-docs-touched` (`ATOMIC_ARCHITECTURE_GUARD_OK`, `16` Atoms).
+- Kiểm chứng live qua Tailscale Funnel `v0.4.0`: `OPTIONS /ui/api/tools` (`204`, CORS+PNA), `GET /ui/api/openapi.json` (`200`, `10` paths), `POST /ui/api/tools/repo_list` (`200`, `5.3 ms`), `GET /ui/api/skill.md` (`200`, `7325` B), `GET /ui/api/userscript.user.js` (`200`, `7524` B), `GET /ui` (`200`, `40020` B), `POST /mcp tools/list` (`200`, `9` tools).
+- **Nghiệm thu Auto-Run Web Chat `claude.com` qua Chrome Extension `v0.4.5` → `v0.4.6` (`2026-11-18 17:06–17:36`, `logs/calls.jsonl` dòng 112–123):** Tự động đọc `museai.md`, `AGENTS.md`, liệt kê `docs/plans`, ánh xạ thành công `repo_search` + `query` → `repo_grep` (`146.28 ms`, `2368` bytes) và đọc 2 file plan (`4.01–15.97 ms`), gửi tự động bằng nút `↵` trong `findComposerBox` tới khi Claude hoàn tất đối chiếu checklist.
+- **Nghiệm thu Web Chat `chatgpt.com` qua Chrome Extension `browser-bridge/` `v0.4.1` (`2026-11-18 16:07–16:13`, `logs/calls.jsonl` dòng 95–102):** ChatGPT đọc OpenAPI `3.1.0`, chạy thật qua Extension `repo_list @profiles` (`0.28–0.69 ms`), `repo_replace` dài có `\r\n` + backtick (`34.88 ms` chặn `sha256_mismatch` & `147.93 ms` ghi dòng 14 trên `D:/Code/smart-ai-router/museai.md`, `sha256: 44838cd294bc7ce27c6086ba7d86468ce52425b4fdee18062b23615eed1fba3d`), và `repo_read` (`15.3 ms`) xác nhận đủ chữ ký `Muse AI` + `Antigravity` + `ChatGPT`.
+- **Nghiệm thu Auto-Run Web Chat `gemini.google.com` qua Chrome Extension (`2026-11-18 16:47–16:48`, `logs/calls.jsonl` dòng 103–111):** Gemini chạy tự động **9 lệnh liên tiếp trong 61 giây** (`repo_list` `0.17–144.24 ms`, `repo_read` `2.92–10.05 ms`) đọc sạch `proxy_endpoints.py`, `router.py` và `route_decider.py` trong `D:/Code/smart-ai-router`.
+- **Nghiệm thu Task 5.1 ĐỦ 9/9 TOOLS từ Meta Muse AI VM (`2026-11-18 14:10–14:26`, `logs/calls.jsonl` dòng 53–91):**
+  - Toàn bộ 9 tools PASS: `repo_list` (`0.29–3366.45 ms`), `repo_read` (`2.49–52.63 ms`), `repo_grep` (`984.51 ms`), `repo_status` (`300.99 ms`), `repo_diff` (`239.43 ms`), `repo_write` (`65.54 ms`), `repo_replace` (`29.24 ms`), `repo_patch` (`282.27 ms`), `repo_test` (`7741.0 ms`, `6 passed`), và chặn `.env`/`providers.json` với `[denied_path]` (`3.39 ms` / `1.84 ms`).
+- **Khởi tạo Git repository (`main`) + kích hoạt `scripts/install_git_hooks.py` (`core.hooksPath = scripts/git-hooks`):** Hoàn tất chuẩn bị commit & push `v0.4.0` (kèm Extension/Userscript `v0.4.6`). Hoàn tất `ALL_DONE`.
+
+## [0.3.0] - 2026-11-18
+
+### Added
+- Triển khai hệ thống **Multi-Profile Đích cho Agent** (`app/admin_atoms/profiles_and_browser.py` 256 dòng, `app/config.py`, `app/sandbox_atoms/ntfs_and_roots.py` 231 dòng):
+  - Hỗ trợ tạo/sửa/xoá nhiều profile đích tới bất kỳ thư mục nào, đặt profile mặc định (`default_profile`), chuyển quyền `rw`/`ro`, và **Tạm dừng / Tiếp tục (`enabled`)** tức thì từ UI (profile đang tạm dừng bị chặn ngay với lỗi `[profile_paused]`).
+  - Hỗ trợ Agent tự khám phá danh sách đích qua `repo_list("@profiles")`, `repo_list()` và `repo_status()` (luôn trả kèm `default_profile` & `profiles`), đồng thời gọi theo alias `@<profile_id>/...`, `<profile_id>:...`, hoặc đường dẫn tương đối tới `default_profile`.
+- Bổ sung API duyệt cây thư mục ổ đĩa (`GET /ui/api/browse`) và modal **📂 Duyệt Folder** + thẻ quản lý Profiles + hộp **🤖 Chỉ dẫn tự động cho Muse** trên giao diện sáng `app/static/index.html`.
+
+### Verified
+- Chạy full test suite `python -m pytest -v`: **32/32 PASSED** (`44.22s`, 0 skipped, 0 errors) và `check_atomic_arch.py --strict-code` PASS (`15` Atoms).
+
+## [0.2.1] - 2026-11-18
+
+### Changed
+- Tái thiết kế toàn bộ Web Control Center (`/ui`) sang phong cách **Fresh Daylight UI** sáng sủa, tươi mới và đơn giản tại `app/static/index.html` (nền sáng `#f8fafc`, thẻ trắng bo góc mềm, 4 tab điều hướng `Tên miền & Kết nối` / `Phân quyền Repo` / `Nhật ký hoạt động` / `Khôi phục File`, switch bật/tắt Funnel `/mcp` & `/ui`, chọn quyền từng repo 1 chạm, ẩn cấu hình nâng cao trong thẻ gập `<details>`, escape HTML chống XSS).
+- Rút gọn `app/admin_atoms/ui_routes.py` từ `301` dòng xuống còn `181` dòng bằng cách nạp động `app/static/index.html`.
+
+### Verified
+- Chạy full test suite `python -m pytest -v`: **31/31 PASSED** (`14.99s`, 0 skipped, 0 errors).
+
+## [0.2.0] - 2026-11-18
+
+### Added
+- Thêm gói Atom `app/admin_atoms/` (`domain_and_funnel.py` 202 dòng, `sandbox_and_backups.py` 249 dòng, `ui_routes.py` 301 dòng) và test suite `tests/test_admin_ui_and_api.py`.
+- Bổ sung **Web Control Center (`/ui`)** và Admin API (`/ui/api/*`, `/api/admin/*`) truy cập qua cả localhost lẫn Tailscale (`https://nhn-lenovo.tail2f8d1e.ts.net/ui`):
+  - Cập nhật nóng tên miền Tailscale & `allowed_hosts` (thủ công hoặc Auto-Detect qua `tailscale status --json`) mà không cần restart server.
+  - Bật/tắt Tailscale Funnel `/mcp` và `/ui` (giữ nguyên `/` → `8788`), xoay `MUSE_BRIDGE_TOKEN` trên `.env` + RAM, và nút Kill Switch khẩn cấp.
+  - Quản lý cấu hình Sandbox (`read_roots`, `write_roots`, `denied_repos`, quét danh sách repo trong `read_roots`), xem/lọc Audit Log + mở khoá IP bị lockout, xem trước & khôi phục snapshot trong `logs/backups/`.
+- Bổ sung `tailscale_domain` trong `app/config.py` / `config.json` và mở route HTML `GET /`, `GET /ui` qua `app/auth.py` (giữ nguyên Bearer auth bắt buộc trên `/mcp` và toàn bộ `/ui/api/*`).
+
+### Verified
+- Chạy `python -m pytest -v`: **31/31 PASSED** (`50.92s`, 0 skipped, 0 errors).
+- Mở Tailscale Funnel `/ui` → `http://127.0.0.1:8931/ui` song song với `/mcp`; kiểm chứng `GET /ui` (`200 OK`, `161.99 ms`), `GET /ui/api/state` (`401` ẩn danh, `200` khi có token trong `221.99 ms`, phát hiện `24` repos), và `POST /mcp tools/list` (`200 OK`, 9 tools).
+
+## [0.1.0] - 2026-11-18
+
+### Added
+- Khởi tạo kiến trúc Atomic Architecture cho `muse-bridge` gồm `server.py`, 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) và 11 Atom Modules (`app/sandbox_atoms/`, `app/auth_atoms/`, `app/tool_atoms/`).
+- Thiết lập hệ thống Rule Cứng 2 Cổng (Pre-Code Gate & Post-Code Gate) trong `AGENTS.md` và đồng bộ ra `.clinerules`, `.cursorrules`, `CLAUDE.md`, `GEMINI.md` qua `scripts/sync_repo_rules.py`.
+- Tạo `scripts/check_atomic_arch.py` kiểm chứng tự động Rules A1–A6, trần dòng, `inspect.getmodule`, `__all__`, Handoff Log và đồng bộ tài liệu.
+- Tạo bộ tài liệu cốt lõi `SPEC.md` (hợp đồng 9 MCP tools, `ToolAnnotations`, quy tắc Windows NTFS, mã lỗi chuẩn, audit schema, Bug Fix Matrix) và `README.md`.
+- Tạo cấu trúc thư mục dự án (`app/sandbox_atoms`, `app/auth_atoms`, `app/tool_atoms`, `tests`, `scripts/git-hooks`, `logs/backups`).
+- Tạo bộ file cấu hình nền tảng (`.gitignore`, `.env.example`, `.env`, `config.example.json`, `config.json`, `pytest.ini`, `requirements.txt`) và công cụ bảo vệ git commit (`scripts/install_git_hooks.py`, `scripts/git-hooks/pre-commit`).
+- Tạo `app/__init__.py`, `server.py`, 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) và 11 Atom Module skeletons cho pha TDD RED.
+- Viết 6 file test TDD trong `tests/` (28 test cases: `test_atomic_architecture.py` PASS 6/6, 5 file nghiệp vụ xác nhận TDD RED với 21 `NotImplementedError`, 0 setup errors).
+- Triển khai hoàn chỉnh 4 Sandbox Atoms (`ntfs_and_roots.py`, `deny_policy.py`, `diff_validator.py`, `atomic_io_and_backup.py`) — chặn `\x00`, NTFS ADS `::$DATA`, trailing dot/space, symlink escape, `.git/**` write, `mode 120000` diff, bảo toàn `CRLF`/`LF` và backup rotation.
+- Triển khai hoàn chỉnh 2 Auth & Audit Atoms (`token_and_rate.py`, `audit_logger.py`) — xác thực Bearer token constant-time (`hmac.compare_digest`), IP lockout 60s sau 5 lỗi, rate limit sliding window 60/phút, và audit JSONL an toàn.
+- Triển khai hoàn chỉnh 3 Read/Search/Git Tool Atoms (`read_fs_tools.py`, `search_tools.py`, `git_read_tools.py`) — `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff` với lọc deny list 2 lớp và giới hạn payload `≤ 64 KB`.
+- Triển khai hoàn chỉnh 2 Write & Exec Tool Atoms (`write_tools.py`, `exec_tools.py`) — `repo_write`, `repo_replace` (single & multi-edit nguyên tử), `repo_patch`, `repo_test` (làm sạch env `TOKEN`/`KEY`/`SECRET`/`PASSWORD` & `taskkill /F /T /PID` khi timeout).
+- Tạo 3 script vận hành Windows (`start.cmd`, `start-bg.cmd`, `stop-and-revoke.cmd`).
+- Xác nhận toàn bộ test suite **28/28 PASSED** (`39.10s`, 0 skipped, 0 errors) và `check_atomic_arch.py --strict-code` PASS.
+- Hoàn tất Pha 4 kiểm chứng runtime thực tế:
+  - Chạy daemon local trên `127.0.0.1:8931/mcp`, xác nhận `/healthz` (`200`), `initialize` (`102.64 ms`), `tools/list` (`26.27 ms`, 9 tools), chặn toàn bộ probes (`outside_allowed_roots`, `NTFS ::$DATA`, `.git/hooks/pre-commit`, 8.3 short path của `providers.json`, brute-force `[401x5, 429]`), và ghi log vào `logs/calls.jsonl`.
+  - Mở Tailscale Funnel path riêng `/mcp` → `http://127.0.0.1:8931/mcp` (giữ nguyên `/` → `8788`), kiểm chứng HTTPS công khai `https://nhn-lenovo.tail2f8d1e.ts.net/mcp` trả `401` khi thiếu token và `200` với token (`66.02 ms` / `18.85 ms` / `174.36 ms`).

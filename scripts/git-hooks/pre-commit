@@ -1,0 +1,44 @@
+#!/usr/bin/env sh
+# pre-commit — Mandatory Atomic Architecture & Documentation Sync Guard (muse-bridge)
+set -u
+
+[ "${MUSE_BRIDGE_SKIP_GUARD:-0}" = "1" ] && exit 0
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$repo_root" || exit 0
+
+staged=$(git diff --cached --name-only --diff-filter=ACMRD)
+[ -z "$staged" ] && exit 0
+
+if command -v python >/dev/null 2>&1; then
+    echo "▶ Kiểm tra Kiến Trúc Nguyên Tử & Đồng Bộ Tài Liệu..."
+    python scripts/check_atomic_arch.py --strict-code --require-docs-touched || exit 1
+
+    if [ -f "$HOME/.agent-rules/check_docs_sync.py" ]; then
+        python "$HOME/.agent-rules/check_docs_sync.py" || exit 1
+    fi
+
+    if printf '%s\n' "$staged" | grep -Eq '^(server\.py|app/|tests/)'; then
+        if [ -d "tests" ]; then
+            actual_tests=$(python -m pytest -q --collect-only -p no:cacheprovider tests/ 2>/dev/null \
+                | sed -n 's/^\([0-9][0-9]*\) tests collected.*/\1/p' | head -1)
+            if [ -n "${actual_tests:-}" ] && [ -f "README.md" ]; then
+                readme_badge=$(python - <<'PYEOF' 2>/dev/null || true
+import re
+s = open("README.md", encoding="utf-8").read()
+m = re.search(r"Tests-(\d+)%2F\d+%20Passing", s)
+print(m.group(1) if m else "")
+PYEOF
+)
+                if [ -n "$readme_badge" ] && [ "$readme_badge" != "$actual_tests" ]; then
+                    echo "✖ COMMIT BỊ CHẶN — Badge README ($readme_badge) != số test thực tế ($actual_tests)" >&2
+                    exit 1
+                fi
+            fi
+        fi
+        echo "▶ Chạy full pytest suite..."
+        python -m pytest -q || exit 1
+    fi
+fi
+
+exit 0

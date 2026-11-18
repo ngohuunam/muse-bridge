@@ -1,0 +1,144 @@
+<!-- AUTO-GENERATED-FROM: d:/Code/muse-bridge/AGENTS.md -->
+<!-- agent: Cursor | scope: Cursor workspace rules -->
+<!-- KHÔNG SỬA TRỰC TIẾP FILE NÀY. Sửa AGENTS.md rồi chạy `python scripts/sync_repo_rules.py`. -->
+
+# 🤖 PROJECT AGENT RULES — Cursor (Cursor workspace rules)
+
+> Bản triển khai tự động từ `AGENTS.md` của repo `muse-bridge`.
+> Áp dụng cùng `~/.agent-rules/GLOBAL-RULES.md`; không được nới lỏng mục 0.
+
+---
+
+## 0. QUY TẮC CỨNG 2 CỔNG: TRƯỚC KHI CODE (PRE-CODE GATE) & SAU KHI CODE XONG (POST-CODE GATE)
+
+> **BẤT DI BẤT DỊCH — ÁP DỤNG CHO MỌI AI AGENT & DEVELOPER KHI LÀM VIỆC TRÊN `d:\Code\muse-bridge`:**
+>
+> **Không một dòng code nghiệp vụ nào được phép viết trước khi qua CỔNG 1 (Pre-Code Gate).**
+> **Không một thay đổi nào được phép coi là "xong" hoặc báo cáo/commit trước khi qua CỔNG 2 (Post-Code Gate).**
+> Quy tắc repo có thể siết chặt hơn nhưng **không bao giờ nới lỏng** `~/.agent-rules/GLOBAL-RULES.md` mục 0 & mục 2.
+
+### 0.0. GIAO THỨC TỰ HÀNH KHI MỞ SESSION MỚI ("tiếp tục", "làm tiếp", "next", "continue")
+
+Vì `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` / `.clinerules` / `.cursorrules` được nạp tự động vào System Prompt ở đầu mỗi session mới, khi người dùng gõ `"tiếp tục"`, `"làm tiếp"`, `"next"` hoặc `"continue"`:
+
+1. **TUYỆT ĐỐI KHÔNG HỎI LẠI** người dùng ("bạn muốn làm gì?", "bắt đầu từ bước nào?").
+2. Chạy ngay `python d:\Code\muse-bridge\scripts\check_atomic_arch.py` (hoặc đọc trực tiếp `d:\Code\muse-bridge\PLAN.md` Mục 7 & Mục 13) để lấy `LAST_HANDOFF` và **`NEXT_TASK`** (Task đầu tiên còn dấu `- [ ]`).
+3. Thực thi ngay **`NEXT_TASK`** theo đúng quy trình **Cổng 1 (Pre-Code Gate) → Thực thi → Cổng 2 (Post-Code Gate)**.
+4. Trong **Cổng 2 (Bước S3)**, bắt buộc đổi `- [ ]` → `- [x]` cho Task vừa xong tại **Mục 7** và ghi thêm 1 dòng vào cuối **Mục 13 (`Handoff Log`)** của `d:\Code\muse-bridge\PLAN.md` để bàn giao trạng thái cho session kế tiếp.
+
+### 0.1. CỔNG 1 — TRƯỚC KHI CODE (PRE-CODE GATE)
+
+Bắt buộc thực hiện tuần tự **P1 → P2 → P3** mỗi khi chuẩn bị viết mới hoặc sửa bất kỳ file `.py` nào trong `app/`:
+
+1. **P1 — Định vị Atom & Kiểm trần dòng:**
+   - Tra **Bảng Định Tuyến (Mục 2)** và `d:\Code\muse-bridge\docs\ATOMIC-ARCHITECTURE-GUIDE.md`.
+   - Xác định **đúng file Atom đích** trong `app/sandbox_atoms/`, `app/auth_atoms/`, hoặc `app/tool_atoms/`.
+   - Kiểm tra số dòng hiện tại của file Atom đích. Nếu phần sắp thêm dự kiến khiến file vượt **400 dòng**, **BẮT BUỘC** lập phương án tách thành 2 file Atom nhỏ hơn trước khi viết code.
+   - **CẤM** đặt logic nghiệp vụ (SQL, kiểm NTFS, rate limit, gọi `rg`/`git`/`pytest`, I/O file) vào `server.py` hoặc 4 file Facade (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`).
+2. **P2 — Cập nhật Tài Liệu Thiết Kế Trước (Document-First):**
+   - Trước khi tạo hoặc sửa code trong `app/`, **BẮT BUỘC cập nhật trước** các tài liệu đặc tả bị ảnh hưởng:
+     - `d:\Code\muse-bridge\PLAN.md`: cập nhật trạng thái pha/bước đang thực hiện hoặc điều chỉnh thiết kế nếu phạm vi đổi.
+     - `d:\Code\muse-bridge\SPEC.md`: khai báo trước chữ ký hàm, tham số, schema JSON-RPC, mã lỗi, giới hạn byte, hoặc quy tắc bảo mật sắp viết.
+     - `d:\Code\muse-bridge\docs\ATOMIC-ARCHITECTURE-GUIDE.md` & `d:\Code\muse-bridge\AGENTS.md`: cập nhật bảng phân rã Atom nếu thêm/xóa/tách file Atom hoặc đổi hàm public, rồi chạy `python scripts/sync_repo_rules.py`.
+3. **P3 — Viết / Cập Nhật Test Đỏ Trước (Test-First / TDD RED):**
+   - Viết hoặc cập nhật test case tương ứng trong `d:\Code\muse-bridge\tests\test_*.py` mô tả đúng hành vi và điều kiện biên (security/NTFS/concurrency/E2E) sắp code.
+   - Chạy `python -m pytest <file_test> -q` để xác nhận bài test **FAIL ĐỎ (RED)** đúng lý do trước khi viết thân hàm trong `app/*_atoms/`.
+
+### 0.2. CỔNG 2 — SAU KHI CODE XONG (POST-CODE GATE)
+
+Bắt buộc thực hiện tuần tự **S1 → S2 → S3 → S4 → S5** ngay khi vừa viết xong code, **trước khi báo cáo hoàn thành cho người dùng hoặc `git commit`**:
+
+1. **S1 — Chạy Guard Kiến Trúc Nguyên Tử:**
+   ```bash
+   python d:\Code\muse-bridge\scripts\check_atomic_arch.py
+   ```
+   - Kết quả bắt buộc: in `ATOMIC_ARCHITECTURE_GUARD_OK` (exit code `0`). Nếu có bất kỳ `VIOLATION` nào (quá trần dòng Facade/Atom, wrapper 2 dòng làm hỏng `inspect.getmodule`/`inspect.getsource`, thiếu `__all__`, lệch rule file), phải sửa ngay lập tức.
+2. **S2 — Chạy Toàn Bộ Test Suite 100% PASS:**
+   ```bash
+   python -m pytest -v
+   ```
+   - Kết quả bắt buộc: **100% PASS**, `0 skipped`, `0 errors`, `collected > 0`. Ghi nhận chính xác con số `N passed` thực vừa chạy. CẤM xóa/hạ/skip test để làm xanh suite.
+3. **S3 — Cập nhật Đầy Đủ Toàn Bộ Tài Liệu Sau Khi Code Xong:**
+   - Quét danh sách tài liệu thực có của repo (khi repo đã khởi tạo git):
+     ```bash
+     git ls-files | grep -iE '(^|/)(docs?|documentation)/|\.(md|rst|adoc|txt)$'
+     ```
+   - **`d:\Code\muse-bridge\CHANGELOG.md`:** Ghi chi tiết thay đổi vừa thực hiện (**cái gì đổi, ở file Atom nào, hàm nào, vì sao**) dưới phiên bản tương ứng (`Added` / `Changed` / `Fixed` / `Security` / `Docs` / `Tests`).
+   - **`d:\Code\muse-bridge\SPEC.md`:** Cập nhật phiên bản, ngày, Bug Fix Matrix (nếu sửa bug), và đối chiếu schema/mã lỗi thực tế khớp 100% với code vừa triển khai.
+   - **`d:\Code\muse-bridge\README.md`:** Cập nhật hướng dẫn cài đặt/chạy lệnh/cấu hình (nếu đổi), kết quả đo thực tế (latency, số call, số lần chặn), và đồng bộ badge `Tests: N/N Passing` khớp đúng con số ở Bước S2.
+   - **`d:\Code\muse-bridge\docs\ATOMIC-ARCHITECTURE-GUIDE.md` & `d:\Code\muse-bridge\AGENTS.md`:** Cập nhật số dòng thực tế của từng Facade/Atom trong bảng định tuyến, ghi vào Mục 0 *"Điều đã nói SAI → Số đúng"* nếu phát hiện sai lệch trong lúc làm, và cập nhật Mục *"Chưa làm / Chưa verify"*.
+   - **`d:\Code\muse-bridge\PLAN.md`:** Đánh dấu `[x]` cho Task vừa xong tại Mục 7, ghi 1 dòng nối tiếp vào cuối Mục 13 (`Handoff Log`), và cập nhật Mục 11 (*Chưa verify*).
+4. **S4 — Đồng Bộ Rule Đa Agent & Hằng Số Phiên Bản:**
+   - Chạy `python d:\Code\muse-bridge\scripts\sync_repo_rules.py` để đồng bộ `AGENTS.md` ra `.clinerules`, `.cursorrules`, `CLAUDE.md`, `GEMINI.md`.
+   - Đảm bảo hằng số `VERSION` trong `app/config.py` và `__version__` trong `app/__init__.py` khớp 100% với `SPEC.md`, `README.md`, `CHANGELOG.md`, `AGENTS.md`.
+5. **S5 — Kiểm Chứng Đồng Bộ Cuối Cùng:**
+   ```bash
+   python d:\Code\muse-bridge\scripts\check_atomic_arch.py --require-docs-touched
+   ```
+   Và khi repo đã có git:
+   ```bash
+   python ~/.agent-rules/check_docs_sync.py --all
+   ```
+   Cả hai lệnh bắt buộc trả về exit code `0` trước khi kết thúc lượt làm việc.
+
+---
+
+## 1. SÁU QUY TẮC KIẾN TRÚC NGUYÊN TỬ BẮT BUỘC (RULES A1–A6)
+
+> Nguồn giải thích đầy đủ và ví dụ ĐÚNG/CẤM xem tại `d:\Code\muse-bridge\docs\ATOMIC-ARCHITECTURE-GUIDE.md`.
+
+1. **A1 — CẤM viết logic nghiệp vụ vào Entrypoint và 4 file Facade gốc:**
+   - `d:\Code\muse-bridge\server.py` (**≤ 35 dòng**): chỉ nạp `.env` và chạy `uvicorn.run("app.main:app", host="127.0.0.1", port=...)`.
+   - `d:\Code\muse-bridge\app\config.py` (**≤ 90 dòng**): khai báo `VERSION = "0.1.0"`, `BridgeSettings` nạp từ `config.json` & `.env`.
+   - `d:\Code\muse-bridge\app\sandbox.py` (**≤ 100 dòng**): khai báo `PathSandbox`, gắn method bằng `_attach_atoms()`, khởi tạo singleton `sandbox`, re-export `__all__`.
+   - `d:\Code\muse-bridge\app\auth.py` (**≤ 90 dòng**): khai báo `BridgeAuthGuard` + ASGI middleware gắn trực tiếp lên `Starlette` app (bảo toàn `lifespan`), gắn method bằng `_attach_atoms()`, khởi tạo singleton `auth_guard`, re-export `__all__`.
+   - `d:\Code\muse-bridge\app\main.py` (**≤ 140 dòng**): khởi tạo `FastMCP("muse-bridge", ...)`, giữ tĩnh route `GET /healthz`, đăng ký 9 tools từ `app/tool_atoms/` kèm `ToolAnnotations`, xuất `app = mcp.streamable_http_app()`, và re-export cả 9 hàm tool trong `__all__`.
+2. **A2 — Trần kích thước mỗi file Atom ≤ 400 dòng (lý tưởng 80–280 dòng):**
+   - Mọi file trong `app/sandbox_atoms/`, `app/auth_atoms/`, `app/tool_atoms/` phải đọc trọn vẹn trong **1 lần gọi `read_file`**. Vượt 400 dòng → **bắt buộc tách đôi thành 2 file Atom**.
+3. **A3 — Bound Method Assignment (`cls.m = atom_mod.m`), CẤM bọc Wrapper 2 dòng:**
+   - Gắn trực tiếp method từ Atom vào `PathSandbox` và `BridgeAuthGuard` trong `_attach_atoms()`. Tuyệt đối không viết hàm bọc `def m(self, ...): return atom.m(self, ...)` vì sẽ làm gãy `inspect.getsource()` và `inspect.getmodule()`.
+4. **A4 — Gọi nội bộ qua `self.<method>()`:**
+   - Bên trong method của `PathSandbox` hoặc `BridgeAuthGuard`, khi gọi method khác của cùng class (dù cùng hay khác file Atom) **bắt buộc gọi qua `self.<method>(...)`** để không làm trượt `monkeypatch.setattr`.
+5. **A5 — Truy xuất Singleton qua Module Facade Gốc:**
+   - Trong `app/tool_atoms/*.py`, bắt buộc truy xuất singleton qua module Facade (`import app.sandbox as _sb_mod; _sb_mod.sandbox...` và `import app.auth as _auth_mod; _auth_mod.auth_guard...`), **cấm** `from app.sandbox import sandbox` ở cấp module.
+6. **A6 — Tự import đủ stdlib & Re-export tại Facade:**
+   - Mỗi file Atom tự `import` đủ thư viện chuẩn (`hashlib`, `os`, `re`, `json`, `hmac`, `time`, `subprocess`...). Khi thêm/xóa/đổi tên hàm public hoặc tool, phải cập nhật import và `__all__` tại Facade tương ứng.
+
+---
+
+## 2. BẢN ĐỒ ĐỊNH TUYẾN NHANH CHO AGENT (16 ATOM MODULES)
+
+> **Quy tắc tra cứu:** Muốn sửa gì ➔ Mở đúng Atom + Test + Doc trong bảng dưới đây. Không đọc lan man.
+
+| Khu vực cần sửa | File Atom đích (Đường dẫn tuyệt đối) | Thực / Trần | File Test (TDD) | Mục Doc phải cập nhật trước & sau |
+|---|---|---|---|---|
+| Chuẩn hoá path Windows, chống `\x00` / NTFS ADS `::$DATA` / trailing dot / 8.3 / symlink, kiểm `read_roots`/`write_roots`/`denied_repos` & định tuyến `@profile` | `d:\Code\muse-bridge\app\sandbox_atoms\ntfs_and_roots.py` | 231 / ≤ 250 | `tests/test_sandbox_atoms.py` | `SPEC.md` (NTFS & Root Rules), `CHANGELOG.md`, `ATOMIC-ARCHITECTURE-GUIDE.md` |
+| Danh sách deny (`.env`, `providers.json`, `*oauth*.json`, `*token*.json`, `*cookie*`, `*.sqlite*`), chặn ghi `.git/**` & đọc `.git/config`/`hooks`, git exclude pathspecs | `d:\Code\muse-bridge\app\sandbox_atoms\deny_policy.py` | 97 / ≤ 220 | `tests/test_sandbox_atoms.py` | `SPEC.md` (Deny List), `CHANGELOG.md`, `ATOMIC-ARCHITECTURE-GUIDE.md` |
+| Parse đường dẫn unified diff (`--- a/`, `+++ b/`, `rename`), chặn `mode 120000` (symlink) trước `git apply` | `d:\Code\muse-bridge\app\sandbox_atoms\diff_validator.py` | 70 / ≤ 200 | `tests/test_sandbox_atoms.py` | `SPEC.md` (`repo_patch` & Diff Parser), `CHANGELOG.md` |
+| Tính `{sha256, total_lines, size_bytes}`, giữ nguyên `CRLF`/`LF`, backup snapshot xoay vòng ≤ 100 trong `logs/backups/`, `NamedTemporaryFile` + `os.replace` | `d:\Code\muse-bridge\app\sandbox_atoms\atomic_io_and_backup.py` | 133 / ≤ 250 | `tests/test_sandbox_atoms.py` | `SPEC.md` (Atomic I/O & Concurrency), `CHANGELOG.md` |
+| Trích IP nguồn (`X-Forwarded-For` loopback vs peer), `hmac.compare_digest` bearer token, rate limit 60 req/phút, khoá IP 60s sau 5 lỗi, CORS/OPTIONS | `d:\Code\muse-bridge\app\auth_atoms\token_and_rate.py` | 157 / ≤ 220 | `tests/test_auth_atoms.py` | `SPEC.md` (Auth & Rate Limit), `CHANGELOG.md` |
+| Audit log JSONL (`logs/calls.jsonl`: `ts`, `ip`, `tool`, `repo`, `path`, `bytes`, `sha256_*`, `status`, `reason`, `duration_ms`) | `d:\Code\muse-bridge\app\auth_atoms\audit_logger.py` | 74 / ≤ 180 | `tests/test_auth_atoms.py` | `SPEC.md` (Audit Schema), `CHANGELOG.md` |
+| Tools `repo_list` & `repo_read` (ẩn deny list, cắt `≤ 64 KB`, trả metadata hash & danh sách `profiles`) | `d:\Code\muse-bridge\app\tool_atoms\read_fs_tools.py` | 176 / ≤ 240 | `tests/test_read_and_search_tools.py` | `SPEC.md` (Tool Contracts), `README.md`, `CHANGELOG.md` |
+| Tool `repo_grep` (chạy `rg`, `--max-filesize 2M`, hậu kiểm sandbox, timeout `10s`, `≤ 64 KB`) | `d:\Code\muse-bridge\app\tool_atoms\search_tools.py` | 127 / ≤ 220 | `tests/test_read_and_search_tools.py` | `SPEC.md` (Tool Contracts), `README.md`, `CHANGELOG.md` |
+| Tools `repo_status` & `repo_diff` (pathspec loại deny list, lọc diff file nhạy cảm, `≤ 64 KB`) | `d:\Code\muse-bridge\app\tool_atoms\git_read_tools.py` | 149 / ≤ 220 | `tests/test_read_and_search_tools.py` | `SPEC.md` (Tool Contracts), `README.md`, `CHANGELOG.md` |
+| Tools `repo_write`, `repo_replace` (single, multi-edit nguyên tử, fallback `content` & khôi phục backtick), `repo_patch` (`expected_sha256` & `new_sha256`, giữ `CRLF`/`LF`) | `d:\Code\muse-bridge\app\tool_atoms\write_tools.py` | 249 / ≤ 320 | `tests/test_write_and_exec_tools.py` | `SPEC.md` (Write Contracts), `README.md`, `CHANGELOG.md` |
+| Tool `repo_test` (chỉ `tests/` của `repo`, `pytest -p no:cacheprovider`, env xoá secret, timeout `300s` + `taskkill /F /T /PID`) | `d:\Code\muse-bridge\app\tool_atoms\exec_tools.py` | 139 / ≤ 220 | `tests/test_write_and_exec_tools.py` | `SPEC.md` (Exec Contracts), `README.md`, `CHANGELOG.md` |
+| Cập nhật nóng tên miền Tailscale & `allowed_hosts`, bật/tắt Funnel `/mcp` & `/ui`, xoay token `.env`, kill switch | `d:\Code\muse-bridge\app\admin_atoms\domain_and_funnel.py` | 202 / ≤ 260 | `tests/test_admin_ui_and_api.py` | `SPEC.md` (§8 Admin API), `README.md`, `CHANGELOG.md` |
+| Cập nhật Sandbox (`config.json`), quét repo con, đọc/lọc Audit Log, mở khoá IP, xem & restore snapshot `logs/backups/` | `d:\Code\muse-bridge\app\admin_atoms\sandbox_and_backups.py` | 251 / ≤ 280 | `tests/test_admin_ui_and_api.py` | `SPEC.md` (§8 Admin API), `README.md`, `CHANGELOG.md` |
+| Giao diện HTML Web Dashboard (`/ui`, nạp từ `app/static/index.html`) & đăng ký các route `/`, `/ui`, `/favicon.ico`, `/ui/api/*`, `/api/admin/*` | `d:\Code\muse-bridge\app\admin_atoms\ui_routes.py` | 251 / ≤ 340 | `tests/test_admin_ui_and_api.py` | `SPEC.md` (§8 Admin API), `README.md`, `CHANGELOG.md` |
+| Quản lý Multi-Profile đích (thêm/sửa/xoá/tạm dừng/tiếp tục/mặc định) & API duyệt thư mục ổ đĩa | `d:\Code\muse-bridge\app\admin_atoms\profiles_and_browser.py` | 256 / ≤ 280 | `tests/test_admin_ui_and_api.py` | `SPEC.md` (§9 Multi-Profile), `README.md`, `CHANGELOG.md` |
+| Cổng REST `/ui/api/tools` (kèm chuẩn hoá alias `_normalize_tool_and_args`), OpenAPI `3.1.0` `/ui/api/openapi.json`, render `SKILL.md` & Userscript cho Web Chat | `d:\Code\muse-bridge\app\admin_atoms\agent_kit_and_rest.py` | 275 / ≤ 320 | `tests/test_admin_ui_and_api.py` | `SPEC.md` (§10 Universal Kit), `README.md`, `CHANGELOG.md` |
+
+---
+
+## 3. QUY TẮC COMMIT (MANDATORY COMMIT RULE) & GIAO THỨC TỰ HÀNH
+
+1. **Mandatory Commit Rule (`~/.agent-rules/GLOBAL-RULES.md` §0):**
+   - **Bộ 3 tài liệu cốt lõi (`CHANGELOG.md`, `README.md`, `SPEC.md`) + `AGENTS.md` + `docs/ATOMIC-ARCHITECTURE-GUIDE.md`** là bắt buộc; mọi `git commit` chạm code/test/config đều phải cập nhật nội dung thực ở `CHANGELOG.md` và các tài liệu bị ảnh hưởng.
+   - **CẤM** `--no-verify`, **CẤM** sửa/xoá hook, **CẤM** skip test hoặc sửa test cho qua lỗi.
+   - Pre-commit hook tại `scripts/git-hooks/pre-commit` (cài bằng `python scripts/install_git_hooks.py`) sẽ tự động chạy `check_atomic_arch.py --require-docs-touched`, `check_docs_sync.py`, và `pytest`.
+2. **Giao thức phục hồi phiên ("tiếp tục", "làm tiếp", "next", "continue"):**
+   - Khi người dùng ra lệnh tiếp tục (xem chi tiết tại Mục `0.0`), Agent **TUYỆT ĐỐI KHÔNG hỏi lại ngữ cảnh** mà chạy ngay `python d:\Code\muse-bridge\scripts\check_atomic_arch.py` (hoặc đọc `d:\Code\muse-bridge\PLAN.md` Mục 7 & Mục 13), lấy Task `- [ ]` đầu tiên chưa hoàn tất và thực thi ngay theo quy trình 2 Cổng (Pre-Code Gate → Thực thi → Post-Code Gate).
+
+---
+*Cursor workspace rules — sinh từ `d:/Code/muse-bridge/AGENTS.md`. Không sửa trực tiếp file này.*

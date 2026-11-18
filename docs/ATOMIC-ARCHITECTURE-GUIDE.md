@@ -1,0 +1,171 @@
+# ⚛️ QUY TẮC & HƯỚNG DẪN KIẾN TRÚC NGUYÊN TỬ (`muse-bridge`)
+
+> **Loại tài liệu:** Quy chuẩn bắt buộc dành cho AI Coding Agents khi đọc, thêm, sửa, xóa code trong `d:\Code\muse-bridge` (tuân thủ Global Rule §2).  
+> **Ngày đo đạc & xác thực trên máy:** `2026-11-18 09:50` — `mcp 1.26.0` (protocol `2025-06-18`), `uvicorn 0.41.0`, `pytest 9.0.2`, `ripgrep 15.2.0`, Tailscale Funnel `/` → `http://127.0.0.1:8788`, `:8999` (tailnet only).  
+> **Nguyên lý cốt lõi:** `server.py` (Entrypoint) và 4 file Facade (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) **CHỈ LÀ DÂY NỐI**. **100% logic nghiệp vụ nằm trong 11 file Atom** (`4 sandbox_atoms + 2 auth_atoms + 5 tool_atoms`), được kiểm soát bởi **Rule Cứng 2 Cổng (Pre-Code Gate & Post-Code Gate)** và **6 file Test TDD**.
+
+---
+
+## 0. Mười hai ĐIỀU ĐÃ NÓI / LÀM SAI (2026-11-18) và Số Đúng
+
+Mọi Agent vào sau **BẮT BUỘC** đọc bảng này trước khi chạm vào bất kỳ file `.py` hoặc cấu hình Funnel nào để không lặp lại đúng các lỗi đã phát hiện khi audit `PLAN.md` v1 → v3:
+
+| Mã | Điều đã làm / đã nói (SAI) | Số đúng / Cách đúng (Đo ngày 2026-11-18) | Vì sao sai & Hậu quả thực tế |
+|---|---|---|---|
+| **SAI-01** | Khởi tạo `FastMCP` với `host="127.0.0.1"` mà để `transport_security=None` | Khai báo tường minh `TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=["127.0.0.1:*", "localhost:*", "nhn-lenovo.tail2f8d1e.ts.net", "nhn-lenovo.tail2f8d1e.ts.net:*"])` | `FastMCP.__init__` tự giới hạn `allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*"]` → request qua Tailscale Funnel (`Host: nhn-lenovo.tail2f8d1e.ts.net`) bị chặn `HTTP 421 Invalid Host header` |
+| **SAI-02** | Chạy `tailscale funnel --bg --set-path /mcp http://127.0.0.1:8931` (thiếu `/mcp` ở đích) | Phải giữ hậu tố `/mcp`: `tailscale funnel --bg --set-path /mcp http://127.0.0.1:8931/mcp` | Tailscale cắt bỏ prefix `/mcp` nếu đích không có `/mcp`, biến thành `POST /` → app chạy tại `/mcp` trả `404 Not Found` |
+| **SAI-03** | Khởi tạo `FastMCP` mặc định (`stateless_http=False, json_response=False`) | Bắt buộc đặt `stateless_http=True, json_response=True` | Muse custom connector hoặc `curl` 1-request không gửi `Mcp-Session-Id` sẽ bị lỗi `400 Bad Request: Missing session ID` |
+| **SAI-04** | Gọi `mcp.server.mcpserver.MCPServer` và `streamable_http_app(streamable_http_path="/mcp")` | Không tồn tại `MCPServer`; class thật là `mcp.server.fastmcp.FastMCP(..., streamable_http_path="/mcp")` và gọi `.streamable_http_app()` (không tham số) | Gây `ImportError` / `TypeError` ngay khi import |
+| **SAI-05** | Bọc Starlette/ASGI middleware auth bên ngoài app do `streamable_http_app()` trả về | Gắn middleware trực tiếp lên instance `Starlette` do `mcp.streamable_http_app()` trả về (hoặc dùng `token_verifier`) | Bọc app mới bên ngoài làm đứt `lifespan=lambda app: self.session_manager.run()` → nổ `RuntimeError: Task group is not initialized` |
+| **SAI-06** | Gọi `git status` / `git diff` / `git apply` / `pytest` trực tiếp tại `D:/Code` | 4 tool `repo_status`, `repo_diff`, `repo_patch`, `repo_test` bắt buộc nhận tham số `repo="smart-ai-router"` | `D:/Code` là thư mục cha chứa nhiều repo, không phải git repo → chết `fatal: not a git repository` |
+| **SAI-07** | `repo_read` không trả `sha256`; `repo_replace` không kiểm `expected_sha256` | `repo_read` luôn trả `{sha256, total_lines, size_bytes, truncated}`; cả `repo_write` (khi file đã tồn tại) và `repo_replace` bắt buộc `expected_sha256` và trả `new_sha256` | Muse không có hash để truyền vào write và dễ ghi đè thay đổi của agent khác |
+| **SAI-08** | Truyền thẳng chuỗi `diff` vào `git apply` trong `repo_patch` | Parse toàn bộ `--- a/`, `+++ b/`, `rename from/to`, chặn `new file mode 120000` trong `diff_validator.py` trước khi `git apply --check` | Kẻ gọi có thể vá `.env`, `providers.json`, `.git/hooks/*` hoặc tạo symlink trỏ ra ngoài sandbox |
+| **SAI-09** | Chạy `repo_diff` / `repo_status` không lọc deny list | Truyền pathspec `:(exclude)...` loại trừ deny list vào `git` và lọc output trước khi trả về | Làm rò rỉ nội dung `providers.json` hoặc `.env` nếu đang có thay đổi chưa commit |
+| **SAI-10** | Chỉ kiểm tra tên file bằng string trên Windows NTFS | Cấm ghi `.git/**`, cấm đọc `.git/config` & `.git/hooks/**`, chặn `\x00` và dấu `:` sau ổ đĩa (`::$DATA`), chặn trailing dot/space, chạy `Path.resolve()` khử 8.3 (`PROVID~1.JSO`) & symlink trước khi kiểm deny list | Bị lách sandbox đọc API key hoặc ghi `.git/hooks/pre-commit` dẫn tới RCE khi gọi `git`/`pytest` |
+| **SAI-11** | Đếm sai số tool trong Plan v1 (`8 tool` ở §7.3/§8.1 trong khi bảng §5 có 9 tool) | Đếm thực tế là **9 tool** (`5 Read + 3 Write + 1 Exec`) | Gây sai lệch test `tools/list` và `/healthz` |
+| **SAI-12** | Bản nháp v2 ghi `ToolAnnotations` của **"MCP 2.0.0"** | Kiểm tra trên system Python lúc `2026-11-18 09:50`: phiên bản thật là **`mcp 1.26.0`**, protocol **`2025-06-18`** | Dùng nhầm số version không tồn tại trên môi trường thật; có thể dẫn tới dùng API sai phiên bản |
+
+---
+
+## 1. Sáu Quy Tắc Bất Biến (Mandatory Rules A1–A6)
+
+Khi thực hiện bất kỳ thao tác **thêm, sửa, xóa hoặc refactor** code trong `d:\Code\muse-bridge\app\`, Agent **BẮT BUỘC** tuân thủ 6 quy tắc cứng sau:
+
+### Quy tắc A1: CẤM viết logic nghiệp vụ vào Entrypoint và 4 file Facade
+| File (Đường dẫn tuyệt đối) | Vai trò | Trần cứng tối đa |
+|---|---|---|
+| `d:\Code\muse-bridge\server.py` | Entrypoint: nạp `.env`, gọi `uvicorn.run("app.main:app", ...)` | **≤ 35 dòng** |
+| `d:\Code\muse-bridge\app\config.py` | `VERSION = "0.1.0"`, `BridgeSettings` đọc `config.json` & `.env` | **≤ 90 dòng** |
+| `d:\Code\muse-bridge\app\sandbox.py` | Khai báo `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, `__all__` | **≤ 100 dòng** |
+| `d:\Code\muse-bridge\app\auth.py` | Khai báo `BridgeAuthGuard`, ASGI middleware giữ nguyên `lifespan`, `_attach_atoms()`, singleton `auth_guard`, `__all__` | **≤ 90 dòng** |
+| `d:\Code\muse-bridge\app\main.py` | Khởi tạo `FastMCP`, route `/healthz`, gắn 9 tools + `ToolAnnotations`, xuất `app` & `__all__` | **≤ 140 dòng** |
+
+### Quy tắc A2: Trần kích thước mỗi file Atom ≤ 400 dòng (lý tưởng 80–280 dòng)
+- Mỗi file trong `app/sandbox_atoms/`, `app/auth_atoms/`, `app/tool_atoms/` phải đọc trọn vẹn trong **1 lần gọi `read_file`**.
+- Nếu thêm code làm bất kỳ Atom nào vượt **400 dòng**, **bắt buộc tách thành 2 file Atom** nhỏ hơn và gắn lại vào Facade.
+
+### Quy tắc A3: Bound Method Assignment — CẤM bọc Wrapper 2 dòng
+```python
+# ĐÚNG (trong _attach_atoms() của app/sandbox.py hoặc app/auth.py):
+PathSandbox.resolve_safe_path = _ntfs_and_roots.resolve_safe_path
+
+# CẤM TUYỆT ĐỐI (gãy inspect.getsource và inspect.getmodule):
+def resolve_safe_path(self, *args, **kwargs):
+    return _ntfs_and_roots.resolve_safe_path(self, *args, **kwargs)
+```
+
+### Quy tắc A4: Gọi nội bộ qua `self.<method>()`
+- Trong các method của `PathSandbox` hoặc `BridgeAuthGuard`, mọi lời gọi method khác của cùng class (dù nằm cùng file Atom hay khác file Atom) **bắt buộc dùng `self.<method>(...)`** để giữ nguyên hiệu lực của `monkeypatch.setattr`.
+
+### Quy tắc A5: Truy xuất Singleton qua Module Facade Gốc
+```python
+# ĐÚNG (bảo toàn monkeypatch trong tests/test_*_tools.py):
+import app.sandbox as _sb_mod
+import app.auth as _auth_mod
+
+def repo_read(...):
+    meta = _sb_mod.sandbox.resolve_safe_path(path, mode="read")
+    _auth_mod.auth_guard.log_tool_call(...)
+
+# CẤM (đóng băng tham chiếu tại thời điểm import):
+from app.sandbox import sandbox
+```
+
+### Quy tắc A6: Tự import đủ stdlib & Re-export `__all__`
+- Mỗi file Atom tự `import` đủ các module chuẩn (`hashlib`, `os`, `re`, `json`, `hmac`, `time`, `subprocess`...).
+- Thêm, đổi tên hoặc xóa hàm public / tool trong Atom phải cập nhật import & `__all__` tại Facade tương ứng (`app/sandbox.py`, `app/auth.py`, `app/main.py`).
+
+---
+
+## 2. Bản Đồ Chi Tiết 4 Facades + 16 Atom Modules
+
+> **Ghi chú:** Đã hoàn tất triển khai toàn bộ 4 Facades (`23/76/72/88/102` dòng), 16 Atom Modules (`70–275` dòng) và 7 file test TDD (**33/33 PASSED**). Bảng dưới đây phản ánh số dòng thực tế đo ngày `2026-11-18`.
+
+### 2.1. Tầng Sandbox (`d:\Code\muse-bridge\app\sandbox_atoms\`) — Facade: `app/sandbox.py` (72 / ≤ 100 dòng)
+| File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các hàm chính | File Test |
+|---|---|---|---|
+| `d:\Code\muse-bridge\app\sandbox_atoms\ntfs_and_roots.py` | 231 / ≤ 250 | `validate_raw_path`, `resolve_safe_path`, `check_read_root`, `check_write_root`, `is_denied_repo`, `resolve_repo_root`, `list_profiles`, `resolve_profile_or_path` | `tests/test_sandbox_atoms.py` |
+| `d:\Code\muse-bridge\app\sandbox_atoms\deny_policy.py` | 97 / ≤ 220 | `is_denied_path`, `is_git_write_forbidden`, `is_git_read_forbidden`, `build_git_exclude_pathspecs` | `tests/test_sandbox_atoms.py` |
+| `d:\Code\muse-bridge\app\sandbox_atoms\diff_validator.py` | 70 / ≤ 200 | `extract_diff_paths`, `validate_unified_diff` | `tests/test_sandbox_atoms.py` |
+| `d:\Code\muse-bridge\app\sandbox_atoms\atomic_io_and_backup.py` | 133 / ≤ 250 | `compute_file_meta`, `detect_newline`, `create_backup_snapshot`, `prune_backups`, `atomic_write_text` | `tests/test_sandbox_atoms.py` |
+
+### 2.2. Tầng Auth & Audit (`d:\Code\muse-bridge\app\auth_atoms\`) — Facade: `app/auth.py` (88 / ≤ 90 dòng)
+| File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các hàm chính | File Test |
+|---|---|---|---|
+| `d:\Code\muse-bridge\app\auth_atoms\token_and_rate.py` | 157 / ≤ 220 | `PUBLIC_PATHS`, `CORS_HEADERS`, `wrap_cors_send`, `send_cors_preflight`, `extract_client_ip`, `verify_bearer_token`, `check_rate_limit`, `record_auth_failure`, `clear_auth_failures`, `is_ip_locked` | `tests/test_auth_atoms.py` |
+| `d:\Code\muse-bridge\app\auth_atoms\audit_logger.py` | 74 / ≤ 180 | `log_tool_call`, `log_auth_event` | `tests/test_auth_atoms.py` |
+
+### 2.3. Tầng MCP Tools (`d:\Code\muse-bridge\app\tool_atoms\`) — Facade: `app/main.py` (102 / ≤ 140 dòng)
+| File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các tool / hàm chính | File Test |
+|---|---|---|---|
+| `d:\Code\muse-bridge\app\tool_atoms\read_fs_tools.py` | 176 / ≤ 240 | `repo_list`, `repo_read` | `tests/test_read_and_search_tools.py` |
+| `d:\Code\muse-bridge\app\tool_atoms\search_tools.py` | 127 / ≤ 220 | `repo_grep` | `tests/test_read_and_search_tools.py` |
+| `d:\Code\muse-bridge\app\tool_atoms\git_read_tools.py` | 149 / ≤ 220 | `repo_status`, `repo_diff` | `tests/test_read_and_search_tools.py` |
+| `d:\Code\muse-bridge\app\tool_atoms\write_tools.py` | 249 / ≤ 320 | `repo_write`, `repo_replace`, `repo_patch` | `tests/test_write_and_exec_tools.py` |
+| `d:\Code\muse-bridge\app\tool_atoms\exec_tools.py` | 139 / ≤ 220 | `repo_test` | `tests/test_write_and_exec_tools.py` |
+
+### 2.4. Tầng Web UI & Admin API (`d:\Code\muse-bridge\app\admin_atoms\`) — Facade: `app/main.py` (102 / ≤ 140 dòng)
+| File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các hàm chính | File Test |
+|---|---|---|---|
+| `d:\Code\muse-bridge\app\admin_atoms\domain_and_funnel.py` | 202 / ≤ 260 | `detect_tailscale_info`, `update_tailscale_domain`, `control_funnel`, `rotate_bridge_token`, `execute_kill_switch` | `tests/test_admin_ui_and_api.py` |
+| `d:\Code\muse-bridge\app\admin_atoms\sandbox_and_backups.py` | 251 / ≤ 280 | `save_settings_to_disk`, `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs`, `unlock_client_ip`, `list_and_preview_backups`, `restore_backup_file` | `tests/test_admin_ui_and_api.py` |
+| `d:\Code\muse-bridge\app\admin_atoms\ui_routes.py` | 251 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` loopback trực tiếp, `/favicon.ico` + `register_agent_kit_routes`) | `tests/test_admin_ui_and_api.py` |
+| `d:\Code\muse-bridge\app\admin_atoms\profiles_and_browser.py` | 256 / ≤ 280 | `ensure_default_profiles`, `sync_roots_from_profiles`, `upsert_profile`, `toggle_profile_state`, `delete_profile`, `browse_directories` | `tests/test_admin_ui_and_api.py` |
+| `d:\Code\muse-bridge\app\admin_atoms\agent_kit_and_rest.py` | 275 / ≤ 320 | `_normalize_tool_and_args`, `execute_rest_tool`, `build_openapi_spec`, `build_agent_skill_markdown`, `build_userscript_js`, `register_agent_kit_routes` | `tests/test_admin_ui_and_api.py` |
+
+---
+
+## 3. Quy Trình Cứng 2 Cổng Khi Code & Tự Động Phục Hồi Phiên
+
+### 3.0. Giao thức phục hồi phiên tự động (`tiếp tục` / `làm tiếp` / `next` / `continue`)
+1. Chạy ngay `python d:\Code\muse-bridge\scripts\check_atomic_arch.py` (hoặc đọc `d:\Code\muse-bridge\PLAN.md` Mục 7 & Mục 13).
+2. Lấy dòng cuối `LAST_HANDOFF` và **`NEXT_TASK`** (Task `- [ ]` đầu tiên chưa hoàn tất).
+3. Thực thi ngay **`NEXT_TASK`** theo quy trình 2 Cổng bên dưới — **không hỏi lại người dùng**.
+
+### 3.1. CỔNG 1 — Trước khi code (Pre-Code Gate)
+1. **P1 (Định vị & Trần dòng):** Xác định đúng Atom trong Mục 2, kiểm tra số dòng hiện tại (< 400 dòng). Không viết nghiệp vụ vào Facade.
+2. **P2 (Document-First):** Cập nhật trước vào `PLAN.md`, `SPEC.md` (signature/schema/mã lỗi), và `ATOMIC-ARCHITECTURE-GUIDE.md`/`AGENTS.md` (nếu đổi bảng Atom).
+3. **P3 (Test-First / TDD RED):** Viết/sửa test trong `tests/test_*.py`, chạy `python -m pytest <file_test> -q` xác nhận fail đỏ đúng lý do trước khi viết code vào `app/*_atoms/`.
+
+### 3.2. CỔNG 2 — Sau khi code xong (Post-Code Gate)
+1. **S1:** Chạy `python d:\Code\muse-bridge\scripts\check_atomic_arch.py` → bắt buộc `ATOMIC_ARCHITECTURE_GUARD_OK` (đồng thời xác nhận `Handoff Log` khớp với Checklist).
+2. **S2:** Chạy `python -m pytest -v` → bắt buộc `100% PASS`, `0 skipped`, `0 errors`.
+3. **S3:** Cập nhật đầy đủ `CHANGELOG.md`, `SPEC.md`, `README.md` (badge `Tests: N/N Passing` khớp S2 + số đo thật), `docs/ATOMIC-ARCHITECTURE-GUIDE.md` & `AGENTS.md` (cập nhật số dòng thực tế của từng Atom), và **`PLAN.md`** (tick `[x]` cho Task vừa xong ở Mục 7, ghi 1 dòng nối tiếp vào cuối Mục 13 `Handoff Log`, cập nhật Mục 11).
+4. **S4:** Chạy `python d:\Code\muse-bridge\scripts\sync_repo_rules.py` để đồng bộ `AGENTS.md` ra `.clinerules`, `.cursorrules`, `CLAUDE.md`, `GEMINI.md`; khớp `VERSION` mọi nơi.
+5. **S5:** Chạy `python d:\Code\muse-bridge\scripts\check_atomic_arch.py --require-docs-touched` (và `python ~/.agent-rules/check_docs_sync.py --all` khi có git) → exit `0`.
+
+### 3.3. Kịch bản tách Atom khi vượt trần 400 dòng
+1. Tạo file Atom mới cùng thư mục (`app/<nhom>_atoms/<ten_moi>.py`) và chuyển nhóm hàm liên kết chặt chẽ sang, giữ đủ stdlib `import` ở đầu file.
+2. Cập nhật `_attach_atoms()` + `__all__` tại Facade gốc (`app/sandbox.py`, `app/auth.py`, hoặc `app/main.py`).
+3. Cập nhật bảng Atom trong `docs/ATOMIC-ARCHITECTURE-GUIDE.md` và `AGENTS.md`, chạy `python scripts/sync_repo_rules.py`, rồi chạy `python scripts/check_atomic_arch.py`.
+
+---
+
+## 4. Lệnh Kiểm Chứng Copy-Paste & Điều Kiện Dừng
+
+### 4.1. Lệnh kiểm chứng hàng ngày (chạy tại `d:\Code\muse-bridge`)
+
+```powershell
+python d:\Code\muse-bridge\scripts\sync_repo_rules.py --check
+python d:\Code\muse-bridge\scripts\check_atomic_arch.py
+python -m pytest -v
+```
+
+Khi đã code xong chuẩn bị báo cáo / commit:
+
+```powershell
+python d:\Code\muse-bridge\scripts\check_atomic_arch.py --require-docs-touched
+```
+
+### 4.2. Điều kiện dừng (Stop Conditions)
+- **DỪNG NGAY** nếu `sync_repo_rules.py --check` báo `LỆCH NỘI DUNG` hoặc `THIẾU FILE`: chạy lại `python scripts/sync_repo_rules.py` (cấm sửa tay `.clinerules`, `.cursorrules`, `CLAUDE.md`, `GEMINI.md`).
+- **DỪNG NGAY** nếu `check_atomic_arch.py` in `VIOLATION: Facade ...` hoặc `VIOLATION: Atom ... > 400 lines`: chuyển logic vào Atom hoặc tách đôi Atom trước khi tiếp tục.
+- **DỪNG NGAY** nếu `check_atomic_arch.py` in `VIOLATION: inspect.getmodule ...` hoặc `2-line wrapper`: bỏ wrapper, gắn trực tiếp `cls.m = atom_mod.m` trong `_attach_atoms()`.
+- **DỪNG NGAY** nếu `check_atomic_arch.py --require-docs-touched` báo thiếu cập nhật docs sau khi chạm `app/` hoặc `tests/`.
+
+---
+
+## 5. Phần Chưa Làm / Chưa Verify
+
+1. **Git repository & Pre-commit Hook:** Đã khởi tạo Git (`main`) tại `d:\Code\muse-bridge`, cài `scripts/install_git_hooks.py` (`core.hooksPath = scripts/git-hooks` chạy `check_atomic_arch.py --strict-code --require-docs-touched`, `check_docs_sync.py`, badge `README.md` và `pytest`), và sẵn sàng commit/push.
+2. **Đã nghiệm thu đa Agent & Web Chat (đủ 4 nền tảng chính):** Meta Muse VM qua Tailscale Funnel `/mcp` PASS 9/9 tools + chặn `.env`/`providers.json`; ChatGPT Web (`chatgpt.com`) PASS `repo_list`/`repo_replace`/`repo_read`; Gemini Web (`gemini.google.com`) PASS **9 lệnh Auto-Run liên tiếp trong 61 giây** (`logs/calls.jsonl` dòng 103–111); Claude Web (`claude.com`, `v0.4.6`) PASS **Auto-Run hoàn chỉnh** gồm `repo_list`, `repo_read`, và ánh xạ `repo_search`/`query` → `repo_grep` (`logs/calls.jsonl` dòng 112–123); chỉ còn `aistudio.google.com`, `chat.deepseek.com`, `grok.com` chưa bấm thử trực tiếp trên trình duyệt.

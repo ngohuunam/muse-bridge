@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Muse Bridge · Bảng Điều Khiển</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-soft: #eff6ff;
+      --teal: #0ea5e9;
+      --mint: #10b981;
+      --mint-soft: #ecfdf5;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --rose: #e11d48;
+      --rose-soft: #fff1f2;
+      --shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05);
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; color: var(--text);
+      background: linear-gradient(180deg, #eff6ff 0%, #f8fafc 280px);
+      font: 14px/1.55 "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1120px; margin: 0 auto; padding: 14px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--primary), var(--teal));
+      color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 16px;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+    }
+    .brand-title { font-size: 17px; font-weight: 700; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; background: var(--surface-soft); color: var(--muted); border: 1px solid var(--border);
+    }
+    .badge.ok { background: var(--mint-soft); color: #047857; border-color: #a7f3d0; }
+    .badge.warn { background: var(--amber-soft); color: #b45309; border-color: #fde68a; }
+    .badge.bad { background: var(--rose-soft); color: #be123c; border-color: #fecdd3; }
+    .badge.pri { background: var(--primary-soft); color: #1d4ed8; border-color: #bfdbfe; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; box-shadow: var(--shadow); }
+    .login-box { max-width: 480px; margin: 48px auto; text-align: center; display: flex; flex-direction: column; gap: 14px; }
+    .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; }
+    .stat-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .stat-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-val { font-size: 19px; font-weight: 700; }
+    .url-line { display: flex; align-items: center; gap: 8px; justify-content: space-between; background: var(--surface-soft); padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+    code { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; color: #1e40af; word-break: break-all; }
+    .tabs { display: inline-flex; flex-wrap: wrap; gap: 6px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); width: fit-content; }
+    .tab-btn { border: none; background: transparent; color: var(--muted); font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 10px; cursor: pointer; transition: all 0.16s ease; }
+    .tab-btn:hover { color: var(--text); background: var(--surface-soft); }
+    .tab-btn.active { background: var(--primary); color: #fff; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25); }
+    .panel { display: none; flex-direction: column; gap: 18px; }
+    .panel.active { display: flex; }
+    h2 { margin: 0 0 4px; font-size: 17px; font-weight: 700; }
+    .sub { color: var(--muted); font-size: 13px; margin: 0; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .grow { flex: 1; min-width: 190px; }
+    input, select, textarea {
+      width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: #fff; color: var(--text); font: inherit; outline: none; transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+    textarea { min-height: 82px; font-family: Consolas, monospace; font-size: 12px; background: #f8fafc; }
+    button { font: inherit; font-weight: 600; border-radius: 10px; padding: 9px 14px; border: 1px solid var(--border); background: #fff; color: var(--text); cursor: pointer; transition: all 0.15s; white-space: nowrap; }
+    button:hover { background: var(--surface-soft); }
+    button.pri { background: var(--primary); border-color: var(--primary); color: #fff; }
+    button.pri:hover { background: #1d4ed8; }
+    button.mint { background: var(--mint-soft); border-color: #a7f3d0; color: #047857; }
+    button.warn { background: var(--amber-soft); border-color: #fde68a; color: #b45309; }
+    button.rose { background: var(--rose); border-color: var(--rose); color: #fff; }
+    button.sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+    .switch { position: relative; display: inline-block; width: 42px; height: 24px; flex: 0 0 auto; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; cursor: pointer; inset: 0; background: #cbd5e1; border-radius: 999px; transition: 0.2s; }
+    .slider:before { content: ""; position: absolute; height: 18px; width: 18px; left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
+    .switch input:checked + .slider { background: var(--mint); }
+    .switch input:checked + .slider:before { transform: translateX(18px); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .chip { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-family: Consolas, monospace; background: var(--primary-soft); color: #1d4ed8; border: 1px solid #bfdbfe; }
+    .prof-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 12px; margin-top: 14px; }
+    .prof-card { border: 1px solid var(--border); border-radius: 14px; padding: 15px; background: #fcfdff; display: flex; flex-direction: column; gap: 10px; transition: border-color 0.15s; }
+    .prof-card.paused { opacity: 0.72; background: #f8fafc; border-style: dashed; }
+    .prof-card.def { border-color: #93c5fd; background: #f8fbff; }
+    .repo-list { display: flex; flex-direction: column; gap: 8px; max-height: 290px; overflow: auto; }
+    .repo-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
+    .seg { display: inline-flex; background: var(--surface-soft); padding: 3px; border-radius: 10px; gap: 3px; }
+    .seg button { border: none; background: transparent; padding: 5px 10px; font-size: 12px; color: var(--muted); border-radius: 7px; }
+    .seg button.active-ro { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .seg button.active-rw { background: var(--mint); color: #fff; }
+    .seg button.active-no { background: var(--rose); color: #fff; }
+    .tbl-wrap { overflow: auto; max-height: 360px; border: 1px solid var(--border); border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { background: #f8fafc; font-size: 12px; color: var(--muted); font-weight: 600; position: sticky; top: 0; }
+    .pill-tag { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .t-ok { background: var(--mint-soft); color: #047857; }
+    .t-bad { background: var(--rose-soft); color: #be123c; }
+    details { border: 1px dashed var(--border); border-radius: 12px; padding: 12px 16px; background: #fcfdff; }
+    summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+    .split { display: grid; grid-template-columns: 1fr 1.3fr; gap: 16px; }
+    @media (max-width: 780px) { .split { grid-template-columns: 1fr; } }
+    .hidden { display: none !important; }
+    .modal-bg { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); backdrop-filter: blur(3px); z-index: 40; display: grid; place-items: center; padding: 16px; }
+    .modal { width: 100%; max-width: 560px; background: #fff; border-radius: 16px; border: 1px solid var(--border); padding: 20px; box-shadow: 0 20px 50px rgba(15,23,42,0.18); display: flex; flex-direction: column; gap: 12px; }
+    .dir-list { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+    .dir-row { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
+    .dir-row:hover { background: var(--primary-soft); }
+    #toast { position: fixed; right: 20px; bottom: 20px; z-index: 50; padding: 12px 16px; border-radius: 12px; background: #0f172a; color: #fff; font-weight: 500; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.2); display: none; }
+    #toast.bad { background: var(--rose); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="logo">M</div>
+        <div class="brand-title">Muse Bridge <span class="badge" id="verBadge">v0.4.0</span></div>
+        <span class="badge" id="connBadge"><span class="dot"></span> Chưa kết nối</span>
+      </div>
+      <div class="row">
+        <button class="sm hidden" id="copyTokBtn" onclick="copyCurrentToken()">📋 Copy Token</button>
+        <button class="sm hidden" id="changeTokBtn" onclick="toggleAuthBox()">🔑 Đổi Token</button>
+        <button class="sm" onclick="loadAll()">↻ Làm mới</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <section class="card login-box" id="loginCard">
+      <h2>Kết nối bảng điều khiển</h2>
+      <p class="sub">Dán giá trị <code>MUSE_BRIDGE_TOKEN</code> từ <code>.env</code> (có thể dán cả dòng <code>MUSE_BRIDGE_TOKEN=...</code>).</p>
+      <div class="row">
+        <div class="grow"><input id="tokInput" type="password" placeholder="Dán MUSE_BRIDGE_TOKEN..." onkeydown="if(event.key==='Enter')saveToken()"></div>
+        <button type="button" onclick="toggleTokVis()">👁</button>
+      </div>
+      <button class="pri" onclick="saveToken()">Kết nối ngay</button>
+    </section>
+
+    <div id="appBody" class="hidden" style="display:flex;flex-direction:column;gap:20px">
+      <section class="strip">
+        <div class="stat-card">
+          <div class="stat-top"><span class="stat-label">MCP Endpoint</span><label class="switch"><input type="checkbox" id="swMcp" onchange="toggleFunnel('mcp',this.checked)"><span class="slider"></span></label></div>
+          <div class="url-line"><code id="mcpUrl">-</code><button class="sm" onclick="copyById('mcpUrl')">Copy</button></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-top"><span class="stat-label">Web UI Funnel</span><label class="switch"><input type="checkbox" id="swUi" onchange="toggleFunnel('ui',this.checked)"><span class="slider"></span></label></div>
+          <div class="url-line"><code id="uiUrl">-</code><button class="sm" onclick="copyById('uiUrl')">Copy</button></div>
+        </div>
+        <div class="stat-card" style="cursor:pointer" onclick="switchTab('repos')">
+          <div class="stat-top"><span class="stat-label">Đích cho Agent</span><span class="badge pri" id="defProfBadge">-</span></div>
+          <div class="stat-val" id="profSummary">-</div>
+          <div class="sub">Bấm để thêm, sửa hoặc tạm dừng đích</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-top"><span class="stat-label">Hoạt động & Bảo vệ</span><span class="badge" id="lockBadge">0 IP khoá</span></div>
+          <div class="stat-val" id="kpiSummary">-</div>
+          <div class="sub" id="rateHint">60 req/phút</div>
+        </div>
+      </section>
+
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="connect" onclick="switchTab('connect')">🌐 Tên miền & Kết nối</button>
+        <button class="tab-btn" data-tab="repos" onclick="switchTab('repos')">🎯 Đích & Phân quyền</button>
+        <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">📜 Nhật ký hoạt động</button>
+        <button class="tab-btn" data-tab="backups" onclick="switchTab('backups')">🕒 Khôi phục File</button>
+      </nav>
+
+      <section class="panel active" id="tab-connect">
+        <div class="card">
+          <h2>Cập nhật tên miền Tailscale</h2>
+          <p class="sub">Thay đổi trực tiếp tên miền Funnel và danh sách <code>allowed_hosts</code> trong RAM mà không cần khởi động lại server.</p>
+          <div class="row" style="margin-top:14px">
+            <div class="grow"><input id="domainInput" placeholder="nhn-lenovo.tail2f8d1e.ts.net"></div>
+            <button class="pri" onclick="saveDomain(false)">Lưu & Áp dụng nóng</button>
+            <button class="mint" onclick="saveDomain(true)">✨ Tự động lấy từ Tailscale</button>
+          </div>
+          <div style="margin-top:14px">
+            <div class="stat-label">Host đang được phép truy cập</div>
+            <div class="chips" id="hostsChips"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Bảo mật & Ngắt khẩn cấp</h2>
+          <p class="sub">Xoay token định kỳ hoặc ngắt ngay đường truyền Funnel công khai khi không dùng tới.</p>
+          <div class="row" style="margin-top:14px">
+            <button class="warn" onclick="rotateTok()">🔑 Xoay Token Mới (.env)</button>
+            <button class="rose" onclick="killSwitch()">🚨 Kill Switch (Tắt /mcp + Xoay Token)</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="tab-repos">
+        <div class="card">
+          <h2>Thêm / Sửa Đích làm việc cho Agent (Profiles)</h2>
+          <p class="sub">Agent chỉ cần gọi <code>repo_list("@profiles")</code> để tự thấy mọi đích đang bật, hoặc dùng cú pháp <code>@mã-đích/file.py</code>.</p>
+          <div class="row" style="margin-top:14px">
+            <div style="width:170px"><input id="pId" placeholder="Mã đích (vd: my-web)"></div>
+            <div style="width:190px"><input id="pName" placeholder="Tên hiển thị"></div>
+            <div class="grow"><input id="pPath" placeholder="Đường dẫn thư mục (D:/Code/...)"></div>
+            <button onclick="openBrowser('pPath')">📂 Duyệt Folder</button>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <select id="pMode" style="width:170px"><option value="rw">Đọc & Ghi (RW)</option><option value="ro">Chỉ đọc (RO)</option></select>
+            <div class="grow"><input id="pDesc" placeholder="Mô tả cho Agent biết đích này chứa code gì..."></div>
+            <label class="row sub" style="cursor:pointer"><input type="checkbox" id="pDef" style="width:auto"> Đặt làm mặc định</label>
+            <button class="pri" onclick="saveProfile()">+ Lưu Đích</button>
+          </div>
+          <div class="prof-grid" id="profGrid"></div>
+          <details open style="margin-top:16px">
+            <summary>🤖 Bộ Kết Nối Đa Agent &amp; Tải SKILL.md (Gemini Web / MCP / ChatGPT OpenAPI)</summary>
+            <div class="seg" style="margin-top:10px;width:fit-content">
+              <button id="agBtn-gemini" class="active-ro" onclick="setAgentMode('gemini')">🌐 Web Chat (Gemini / ChatGPT / Claude)</button>
+              <button id="agBtn-mcp" onclick="setAgentMode('mcp')">🔌 MCP (Muse / Claude / Antigravity)</button>
+              <button id="agBtn-openapi" onclick="setAgentMode('openapi')">⚡ OpenAPI / REST (ChatGPT Actions)</button>
+            </div>
+            <p class="sub" id="agentModeHint" style="margin:8px 0">Tải hoặc copy <code>SKILL.md</code> gửi vào <b>gemini.google.com</b>, kèm Chrome Extension tại <code>d:\Code\muse-bridge\browser-bridge</code> hoặc Userscript để Chrome tự thực thi khối <code>bridge-call</code>.</p>
+            <textarea id="agentGuide" readonly style="min-height:115px"></textarea>
+            <div class="row" style="margin-top:8px">
+              <button class="sm pri" onclick="copyGuide()">📋 Copy cấu hình / Prompt</button>
+              <button class="sm mint" onclick="copySkillMd()">📋 Copy SKILL.md (Live)</button>
+              <button class="sm" onclick="downloadKit('/ui/api/skill.md','SKILL.md')">⬇ Tải SKILL.md</button>
+              <button class="sm" onclick="downloadKit('/ui/api/userscript.user.js','muse-bridge.user.js')">🧩 Tải Userscript</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:12px">
+            <div><h2>Thư mục tự động quét trong read_roots</h2><p class="sub">Bật/tắt nhanh quyền cho các repo con trong thư mục gốc.</p></div>
+            <div style="width:230px"><input id="repoSearch" placeholder="Tìm tên thư mục..." oninput="renderRepos()"></div>
+          </div>
+          <div class="repo-list" id="repoList"></div>
+          <details style="margin-top:14px">
+            <summary>⚙️ Cấu hình gốc nâng cao (read_roots, write_roots, rate limit)</summary>
+            <div class="row" style="margin-top:12px">
+              <div class="grow"><label class="sub">read_roots</label><textarea id="readRoots"></textarea></div>
+              <div class="grow"><label class="sub">write_roots</label><textarea id="writeRoots"></textarea></div>
+              <div class="grow"><label class="sub">denied_repos</label><textarea id="deniedRepos"></textarea></div>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <div class="grow"><label class="sub">Rate / phút</label><input id="rateLim" type="number"></div>
+              <div class="grow"><label class="sub">Sai tối đa</label><input id="maxFail" type="number"></div>
+              <div class="grow"><label class="sub">Khoá IP (s)</label><input id="lockSec" type="number"></div>
+              <button class="pri" style="align-self:end" onclick="saveSandbox()">Lưu nâng cao</button>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section class="panel" id="tab-logs">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:12px">
+            <div><h2>Nhật ký gọi Tool & Bảo mật</h2><p class="sub">Theo dõi mọi lệnh từ Muse và mở khoá IP nếu bị chặn nhầm.</p></div>
+            <label class="row sub" style="cursor:pointer"><input type="checkbox" id="autoRef" checked style="width:auto"> Tự làm mới 5s</label>
+          </div>
+          <div id="lockedBanner" class="row hidden" style="padding:10px 14px;border-radius:10px;background:var(--rose-soft);border:1px solid #fecdd3;margin-bottom:12px"></div>
+          <div class="row" style="margin-bottom:12px">
+            <select id="fStatus" style="width:170px"><option value="">Mọi trạng thái</option><option>ok</option><option>denied</option><option>auth_failed</option><option>ip_locked</option><option>rate_limited</option></select>
+            <input id="fTool" style="width:170px" placeholder="Lọc tool...">
+            <div class="grow"><input id="fSearch" placeholder="Tìm đường dẫn, IP, lý do..."></div>
+            <button class="pri" onclick="loadLogs()">Lọc</button>
+          </div>
+          <div class="tbl-wrap"><table><thead><tr><th>Thời gian</th><th>IP</th><th>Tool</th><th>Trạng thái</th><th>Mục tiêu</th><th>Ghi chú</th></tr></thead><tbody id="logTbl"></tbody></table></div>
+        </div>
+      </section>
+
+      <section class="panel" id="tab-backups">
+        <div class="card">
+          <h2>Bản sao lưu & Khôi phục File</h2>
+          <p class="sub">Chọn snapshot bên trái để xem code gốc và khôi phục về file đích.</p>
+          <div class="split" style="margin-top:14px">
+            <div class="tbl-wrap" style="max-height:330px"><table><thead><tr><th>Snapshot</th><th>Dung lượng</th><th></th></tr></thead><tbody id="bkTbl"></tbody></table></div>
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <input id="bkName" readonly placeholder="Chọn 1 snapshot bên trái...">
+              <input id="bkTarget" placeholder="Đường dẫn file đích trong write_roots...">
+              <textarea id="bkPreview" style="min-height:175px" readonly placeholder="Nội dung snapshot..."></textarea>
+              <button class="warn" onclick="restoreBk()">Khôi phục Snapshot về File Đích</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="modal-bg hidden" id="browseModal">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between">
+        <h2>📂 Chọn thư mục đích</h2>
+        <button class="sm" onclick="closeBrowser()">Đóng</button>
+      </div>
+      <div class="row">
+        <button class="sm" onclick="browsePath('@drives')">Ổ đĩa</button>
+        <button class="sm" id="brUpBtn" onclick="browseUp()">⬆ Lên</button>
+        <code id="brCur" class="grow">-</code>
+      </div>
+      <div class="dir-list" id="dirList"></div>
+      <div class="row" style="justify-content:flex-end">
+        <button onclick="closeBrowser()">Huỷ</button>
+        <button class="pri" onclick="pickCurrentDir()">Chọn thư mục này</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id), LS = 'muse_bridge_admin_token';
+let STATE = null, REPOS = [], PROFILES = [], BACKUPS = [], BR_TARGET = 'pPath', BR_CUR = '', BR_PARENT = '', AGENT_MODE = 'gemini';
+
+if (location.hash.startsWith('#token=')) {
+  localStorage.setItem(LS, decodeURIComponent(location.hash.slice(7)));
+  history.replaceState(null, '', location.pathname);
+}
+const LOCAL_TOK = cleanTok(document.body.getAttribute('data-local-token') || '');
+if (LOCAL_TOK && cleanTok(localStorage.getItem(LS) || '') !== LOCAL_TOK) {
+  localStorage.setItem(LS, LOCAL_TOK);
+}
+$('tokInput').value = localStorage.getItem(LS) || '';
+
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function toast(msg, bad = false) {
+  const t = $('toast'); t.textContent = msg; t.className = bad ? 'bad' : '';
+  t.style.display = 'block'; clearTimeout(t._tm); t._tm = setTimeout(() => t.style.display = 'none', 4500);
+}
+function toggleAuthBox() { $('loginCard').classList.toggle('hidden'); }
+function toggleTokVis() { const el = $('tokInput'); el.type = el.type === 'password' ? 'text' : 'password'; }
+function cleanTok(s) {
+  const raw = String(s || '').trim();
+  for (const line of raw.split(/\r?\n/)) {
+    let it = line.trim().replace(/^["']+|["']+$/g, '').trim();
+    if (!it || it.startsWith('#')) continue;
+    if (/^bearer\s+/i.test(it)) it = it.replace(/^bearer\s+/i, '').trim().replace(/^["']+|["']+$/g, '').trim();
+    const m = it.match(/muse_bridge_token\s*=\s*(.+)$/i);
+    if (m) return m[1].trim().replace(/^["']+|["']+$/g, '').trim();
+  }
+  const hex = raw.match(/\b([0-9a-fA-F]{64})\b/);
+  if (hex) return hex[1];
+  let v = raw.replace(/^["']+|["']+$/g, '').trim();
+  if (/^bearer\s+/i.test(v)) v = v.replace(/^bearer\s+/i, '').trim().replace(/^["']+|["']+$/g, '').trim();
+  return v;
+}
+function copyCurrentToken() {
+  const tk = cleanTok(localStorage.getItem(LS) || $('tokInput').value);
+  if (!tk) return toast('Chưa có token', true);
+  navigator.clipboard.writeText(tk);
+  toast(`Đã copy đủ ${tk.length} ký tự MUSE_BRIDGE_TOKEN!`);
+}
+function saveToken() {
+  const tok = cleanTok($('tokInput').value);
+  $('tokInput').value = tok;
+  localStorage.setItem(LS, tok);
+  loadAll();
+}
+function switchTab(name) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+}
+async function api(path, opt = {}) {
+  const tk = cleanTok(localStorage.getItem(LS) || '');
+  const res = await fetch(path, { ...opt, headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tk, ...(opt.headers || {}) } });
+  const data = await res.json();
+  if (!res.ok) throw new Error((res.status === 429 ? '[429] ' : '') + (data.error || data.detail || ('HTTP ' + res.status)));
+  return data;
+}
+function copyById(id) { navigator.clipboard.writeText($(id).textContent); toast('Đã sao chép: ' + $(id).textContent); }
+function copyGuide() { navigator.clipboard.writeText($('agentGuide').value); toast('Đã sao chép hướng dẫn cho Agent'); }
+async function copySkillMd() {
+  try {
+    const res = await api('/ui/api/skill.md?format=json');
+    await navigator.clipboard.writeText(res.content || '');
+    toast('Đã sao chép toàn bộ SKILL.md (kèm @profiles live)');
+  } catch (e) { toast(e.message, true); }
+}
+async function downloadKit(urlPath, filename) {
+  try {
+    const tk = localStorage.getItem(LS) || '';
+    const res = await fetch(urlPath, { headers: { 'Authorization': 'Bearer ' + tk } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = new Blob([await res.text()], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+    toast('Đã tải ' + filename);
+  } catch (e) { toast(e.message, true); }
+}
+function setAgentMode(mode) {
+  AGENT_MODE = mode;
+  for (const m of ['gemini', 'mcp', 'openapi']) {
+    const btn = $('agBtn-' + m);
+    if (btn) btn.className = m === mode ? 'active-ro' : '';
+  }
+  renderAgentGuide();
+}
+function renderAgentGuide() {
+  if (!STATE) return;
+  const active = PROFILES.filter(p => p.enabled);
+  const defId = STATE.default_profile || (active[0]?.id || 'muse-bridge');
+  const profLines = active.map(p => `- @${p.id} (${p.mode.toUpperCase()}) -> ${p.path}${p.description ? ' : ' + p.description : ''}`);
+  if (AGENT_MODE === 'gemini') {
+    $('agentModeHint').innerHTML = 'Cách 2 (<b>gemini.google.com / chatgpt.com / claude.ai</b> Web Chat): Nạp Extension <code>d:\\Code\\muse-bridge\\browser-bridge</code> trong <code>chrome://extensions</code> rồi bấm <b>📋 Copy SKILL.md (Live)</b> hoặc dán prompt bắt tay bên dưới để Web Agent chạy tự động.';
+    $('agentGuide').value = [
+      'Xin chào! Đây là phiên làm việc kết nối máy Windows của tôi qua Muse Bridge (Chrome Extension bridge-call).',
+      '1. Hãy đọc quy trình trong SKILL.md (đính kèm hoặc vừa dán). Nếu không gọi được HTTP trực tiếp, luôn dùng Chế độ B (`bridge-call` hoặc `[MUSE_BRIDGE_CALL]`).',
+      '2. 4 Quy tắc bắt buộc cho mọi lệnh gửi về máy:',
+      '   - Bọc khối lệnh trong code fence (```) và đặt ở CUỐI CÙNG tin nhắn (KHÔNG viết thêm chữ nào phía sau khối lệnh để Extension Auto-Run gửi kết quả ngay).',
+      '   - Mỗi lượt chỉ xuất ĐÚNG 1 khối lệnh rồi dừng chờ [MUSE_BRIDGE_RESULT].',
+      '   - Khi dùng repo_replace, chỉ lấy 1–2 dòng neo gần chỗ sửa cho "old" (không chép lại cả file dài).',
+      '   - Nếu gặp [sha256_mismatch], hãy gọi lại repo_read để kiểm tra nội dung mới nhất trước khi sửa tiếp.',
+      '3. Bước bắt tay đầu tiên: chỉ xuất đúng 1 khối dưới đây (không viết thêm phía sau):',
+      '```bridge-call',
+      '{"tool":"repo_list","arguments":{"path":"@profiles"}}',
+      '```',
+      `Đích mặc định: @${defId} (Local URL: http://127.0.0.1:${STATE.port || 8931})`,
+      ...profLines,
+    ].join('\n');
+  } else if (AGENT_MODE === 'mcp') {
+    $('agentModeHint').innerHTML = 'Cách 1A (<b>Meta Muse / Claude Connector / Cursor / Antigravity</b>): Gắn MCP Endpoint <code>/mcp</code> kèm <code>Authorization: Bearer &lt;TOKEN&gt;</code>; nếu phiên chat chưa bật MCP connector, Claude sẽ tự fallback sang Chế độ B (<code>bridge-call</code>).';
+    $('agentGuide').value = [
+      `Tôi vừa nối connector muse-bridge tại https://${STATE.tailscale_domain}/mcp (đích mặc định: @${defId}).`,
+      'Hãy thực hiện quy trình Bắt tay & Tự chẩn đoán ngay nhé:',
+      '1. Nếu bạn có native MCP tool `repo_list`, hãy gọi `repo_list(path="@profiles")` (nếu lượt đầu bị tunnel cold-start timeout thì thử lại 1 lần), tiếp theo gọi `repo_status` & `repo_read("@muse-bridge/docs/AGENT-SKILL.md")`.',
+      '2. FALLBACK WEB CHAT: Nếu trong phiên chat này bạn KHÔNG thấy native tool `repo_list` (ví dụ đang mở claude.ai/claude.com mà chưa bật connector), hãy chuyển ngay sang Chế độ B (Chrome Extension) bằng cách chỉ xuất ĐÚNG 1 khối lệnh dưới đây ở CUỐI CÙNG tin nhắn (KHÔNG viết thêm chữ phía sau) rồi dừng chờ [MUSE_BRIDGE_RESULT]:',
+      '```bridge-call',
+      '{"tool":"repo_list","arguments":{"path":"@profiles"}}',
+      '```',
+      ...profLines,
+    ].join('\n');
+  } else {
+    $('agentModeHint').innerHTML = 'Cách 1B (<b>ChatGPT Custom GPT Actions / HTTP Agent</b>): Nhập OpenAPI URL <code>/ui/api/openapi.json</code> (Bearer Auth), kèm fallback tự động sang <code>bridge-call</code> nếu bị khoá HTTP.';
+    $('agentGuide').value = [
+      `OpenAPI 3.1 Schema URL: https://${STATE.tailscale_domain}/ui/api/openapi.json (REST: POST /ui/api/tools/<tên_tool>)`,
+      'Hãy bắt đầu bằng cách gọi dispatchTool / repo_list với {"path": "@profiles"}, chào tôi kèm danh sách đích đang bật và xác nhận xem được trạng thái repo mặc định @' + defId + '.',
+      'Lưu ý: Nếu trong phiên web chat bạn không có công cụ HTTP POST trực tiếp tới endpoint trên, hãy chuyển ngay sang Chế độ B (Chrome Extension): chỉ xuất ĐÚNG 1 khối ```bridge-call {"tool":"repo_list","arguments":{"path":"@profiles"}}``` ở CUỐI CÙNG tin nhắn (không viết thêm phía sau) rồi dừng chờ [MUSE_BRIDGE_RESULT].',
+      ...profLines,
+    ].join('\n');
+  }
+}
+
+function renderProfiles() {
+  const active = PROFILES.filter(p => p.enabled);
+  $('profSummary').textContent = `${active.length} bật / ${PROFILES.length} đích`;
+  $('defProfBadge').textContent = STATE?.default_profile ? ('⭐ ' + STATE.default_profile) : 'Chưa đặt';
+  $('profGrid').innerHTML = PROFILES.map((p, i) => `
+    <div class="prof-card ${p.enabled ? '' : 'paused'} ${p.is_default ? 'def' : ''}">
+      <div class="stat-top">
+        <div><strong>${esc(p.name)}</strong> <span class="badge">@${esc(p.id)}</span></div>
+        <div class="row" style="gap:4px">
+          ${p.is_default ? '<span class="badge pri">⭐ Mặc định</span>' : ''}
+          <span class="badge ${p.mode === 'rw' ? 'ok' : 'warn'}">${p.mode === 'rw' ? 'Đọc & Ghi' : 'Chỉ đọc'}</span>
+          <span class="badge ${p.enabled ? 'ok' : 'bad'}">${p.enabled ? 'Đang chạy' : 'Tạm dừng'}</span>
+        </div>
+      </div>
+      <code>${esc(p.path)}</code>
+      ${p.description ? `<div class="sub">${esc(p.description)}</div>` : ''}
+      <div class="row" style="gap:6px">
+        <button class="sm ${p.enabled ? 'warn' : 'mint'}" onclick="togProf(${i},'enabled')">${p.enabled ? '⏸ Tạm dừng' : '▶ Tiếp tục'}</button>
+        <button class="sm" onclick="togProf(${i},'mode')">${p.mode === 'rw' ? 'Đổi sang RO' : 'Đổi sang RW'}</button>
+        ${p.is_default ? '' : `<button class="sm" onclick="togProf(${i},'default')">⭐ Mặc định</button>`}
+        <button class="sm" onclick="editProf(${i})">✏️</button>
+        <button class="sm rose" onclick="delProf(${i})">🗑️</button>
+      </div>
+    </div>`).join('') || '<div class="sub">Chưa có profile nào. Hãy thêm folder đích ở trên.</div>';
+
+  renderAgentGuide();
+}
+
+function editProf(i) {
+  const p = PROFILES[i]; if (!p) return;
+  $('pId').value = p.id; $('pName').value = p.name; $('pPath').value = p.path;
+  $('pMode').value = p.mode; $('pDesc').value = p.description || ''; $('pDef').checked = Boolean(p.is_default);
+}
+async function saveProfile() {
+  try {
+    await api('/ui/api/profiles', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: $('pId').value.trim(), name: $('pName').value.trim(), path: $('pPath').value.trim(),
+        mode: $('pMode').value, description: $('pDesc').value.trim(), is_default: $('pDef').checked, enabled: true,
+      }),
+    });
+    toast('Đã lưu Profile đích'); $('pId').value = ''; $('pName').value = ''; $('pDesc').value = '';
+    await loadState();
+  } catch (e) { toast(e.message, true); }
+}
+async function togProf(i, kind) {
+  const p = PROFILES[i]; if (!p) return;
+  const body = { id: p.id };
+  if (kind === 'enabled') body.enabled = !p.enabled;
+  if (kind === 'mode') body.mode = p.mode === 'rw' ? 'ro' : 'rw';
+  if (kind === 'default') body.is_default = true;
+  try { await api('/ui/api/profiles/toggle', { method: 'POST', body: JSON.stringify(body) }); toast('Đã cập nhật @' + p.id); await loadState(); }
+  catch (e) { toast(e.message, true); }
+}
+async function delProf(i) {
+  const p = PROFILES[i]; if (!p || !confirm(`Xoá đích @${p.id}?`)) return;
+  try { await api('/ui/api/profiles/delete', { method: 'POST', body: JSON.stringify({ id: p.id }) }); toast('Đã xoá @' + p.id); await loadState(); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function openBrowser(targetInputId) {
+  BR_TARGET = targetInputId;
+  $('browseModal').classList.remove('hidden');
+  await browsePath($(targetInputId).value.trim() || '@drives');
+}
+function closeBrowser() { $('browseModal').classList.add('hidden'); }
+function browseUp() { browsePath(BR_PARENT || '@drives'); }
+function pickCurrentDir() { if (BR_CUR) $(BR_TARGET).value = BR_CUR; closeBrowser(); }
+async function browsePath(pathStr) {
+  try {
+    const d = await api('/ui/api/browse?path=' + encodeURIComponent(pathStr));
+    BR_CUR = d.current || ''; BR_PARENT = d.parent || '';
+    $('brCur').textContent = BR_CUR || 'Chọn ổ đĩa';
+    $('brUpBtn').disabled = !BR_CUR;
+    $('dirList').innerHTML = (d.dirs || []).map(x => `<div class="dir-row" onclick="browsePath(${JSON.stringify(x.path).replace(/"/g, '&quot;')})"><span>📁 ${esc(x.name)}</span><span class="sub">Mở →</span></div>`).join('') || '<div class="dir-row sub">Thư mục trống</div>';
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderRepos() {
+  const q = $('repoSearch').value.trim().toLowerCase();
+  const filtered = REPOS.map((r, i) => ({ ...r, idx: i })).filter(r => !q || r.name.toLowerCase().includes(q));
+  $('repoList').innerHTML = filtered.map(r => {
+    const mode = r.in_denied ? 'deny' : (r.in_write ? 'rw' : 'ro');
+    return `<div class="repo-item"><div><strong>${esc(r.name)}</strong><br><code>${esc(r.path)}</code></div>
+      <div class="seg"><button class="${mode==='ro'?'active-ro':''}" onclick="setRepoMode(${r.idx},'ro')">Chỉ đọc</button><button class="${mode==='rw'?'active-rw':''}" onclick="setRepoMode(${r.idx},'rw')">Cho phép ghi</button><button class="${mode==='deny'?'active-no':''}" onclick="setRepoMode(${r.idx},'deny')">Cấm</button></div></div>`;
+  }).join('') || '<div class="sub">Không tìm thấy thư mục nào.</div>';
+}
+function setRepoMode(idx, mode) {
+  const p = REPOS[idx]?.path; if (!p) return;
+  const norm = x => x.replace(/\\/g, '/').toLowerCase();
+  const w = $('writeRoots').value.split(/\n+/).map(s => s.trim()).filter(Boolean).filter(x => norm(x) !== norm(p));
+  const d = $('deniedRepos').value.split(/\n+/).map(s => s.trim()).filter(Boolean).filter(x => norm(x) !== norm(p));
+  if (mode === 'rw') w.push(p); if (mode === 'deny') d.push(p);
+  $('writeRoots').value = w.join('\n'); $('deniedRepos').value = d.join('\n');
+  saveSandbox();
+}
+
+async function loadState() {
+  const s = await api('/ui/api/state');
+  STATE = s; REPOS = s.discovered_repos || []; PROFILES = s.profiles || [];
+  $('verBadge').textContent = 'v' + s.version;
+  $('connBadge').className = 'badge ok'; $('connBadge').innerHTML = '<span class="dot"></span> Đang kết nối';
+  $('loginCard').classList.add('hidden'); $('copyTokBtn').classList.remove('hidden'); $('changeTokBtn').classList.remove('hidden'); $('appBody').classList.remove('hidden');
+
+  $('domainInput').value = s.tailscale_domain;
+  $('mcpUrl').textContent = 'https://' + s.tailscale_domain + '/mcp';
+  $('uiUrl').textContent = 'https://' + s.tailscale_domain + '/ui';
+  $('swMcp').checked = Boolean(s.tailscale?.funnel_mcp_on);
+  $('swUi').checked = Boolean(s.tailscale?.funnel_ui_on);
+  $('hostsChips').innerHTML = (s.allowed_hosts || []).map(h => `<span class="chip">${esc(h)}</span>`).join('');
+  $('rateHint').textContent = `${s.rate_limit_per_minute} req/phút · khoá ${s.auth_lockout_seconds}s/${s.max_auth_failures} lỗi`;
+
+  $('readRoots').value = (s.read_roots || []).join('\n');
+  $('writeRoots').value = (s.write_roots || []).join('\n');
+  $('deniedRepos').value = (s.denied_repos || []).join('\n');
+  $('rateLim').value = s.rate_limit_per_minute; $('maxFail').value = s.max_auth_failures; $('lockSec').value = s.auth_lockout_seconds;
+  renderProfiles(); renderRepos();
+}
+async function saveDomain(auto) {
+  try {
+    const res = await api('/ui/api/domain', { method: 'POST', body: JSON.stringify(auto ? { auto_detect: true } : { domain: $('domainInput').value }) });
+    toast('Đã áp dụng tên miền: ' + res.tailscale_domain); await loadState();
+  } catch (e) { toast(e.message, true); }
+}
+async function toggleFunnel(target, enable) {
+  try { await api('/ui/api/funnel', { method: 'POST', body: JSON.stringify({ target, enable }) }); toast(`Funnel /${target} đã ${enable ? 'BẬT' : 'TẮT'}`); await loadState(); }
+  catch (e) { toast(e.message, true); await loadState(); }
+}
+async function saveSandbox() {
+  try {
+    await api('/ui/api/sandbox', { method: 'POST', body: JSON.stringify({
+      read_roots: $('readRoots').value.split(/\n+/).map(s => s.trim()).filter(Boolean),
+      write_roots: $('writeRoots').value.split(/\n+/).map(s => s.trim()).filter(Boolean),
+      denied_repos: $('deniedRepos').value.split(/\n+/).map(s => s.trim()).filter(Boolean),
+      rate_limit_per_minute: +$('rateLim').value, max_auth_failures: +$('maxFail').value, auth_lockout_seconds: +$('lockSec').value,
+    })});
+    toast('Đã cập nhật Sandbox'); await loadState();
+  } catch (e) { toast(e.message, true); }
+}
+async function loadLogs() {
+  const q = new URLSearchParams({ limit: '80', status: $('fStatus').value, tool: $('fTool').value, search: $('fSearch').value });
+  const d = await api('/ui/api/logs?' + q), st = d.stats || {}, blocked = (st.denied || 0) + (st.auth_failed || 0) + (st.ip_locked || 0);
+  $('kpiSummary').textContent = `${st.ok || 0} OK · ${blocked} chặn`;
+  const locks = d.locked_ips || [];
+  $('lockBadge').textContent = `${locks.length} IP khoá`; $('lockBadge').className = locks.length ? 'badge bad' : 'badge ok';
+  if (locks.length) {
+    $('lockedBanner').classList.remove('hidden');
+    $('lockedBanner').innerHTML = '<strong>IP đang bị khoá:</strong> ' + locks.map(x => `<span class="badge bad">${esc(x.ip)} (${x.remaining_seconds}s)</span> <button class="sm" onclick="unlockIp('${esc(x.ip)}')">Mở</button>`).join(' ') + ' <button class="sm" onclick="unlockIp(\'*\')">Mở tất cả</button>';
+  } else $('lockedBanner').classList.add('hidden');
+  $('logTbl').innerHTML = (d.logs || []).map(l => `<tr><td>${esc(l.ts)}</td><td><code>${esc(l.ip)}</code></td><td><b>${esc(l.tool)}</b></td><td><span class="pill-tag ${l.status==='ok'?'t-ok':'t-bad'}">${esc(l.status)}</span></td><td><code>${esc(l.path||l.repo||'-')}</code></td><td class="sub">${esc(l.reason||((l.bytes||0)+' B'))}</td></tr>`).join('') || '<tr><td colspan="6" class="sub">Chưa có bản ghi nhật ký.</td></tr>';
+}
+async function unlockIp(ip) { try { await api('/ui/api/unlock-ip', { method: 'POST', body: JSON.stringify({ ip }) }); toast('Đã mở khoá ' + ip); await loadLogs(); } catch (e) { toast(e.message, true); } }
+async function loadBackups() {
+  const d = await api('/ui/api/backups'); BACKUPS = d.backups || [];
+  $('bkTbl').innerHTML = BACKUPS.map((b, i) => `<tr><td><code>${esc(b.name)}</code><br><span class="sub">${esc(b.modified_utc)}</span></td><td>${b.size_bytes} B</td><td><button class="sm" onclick="prevBk(${i})">Xem</button></td></tr>`).join('') || '<tr><td colspan="3" class="sub">Chưa có snapshot nào.</td></tr>';
+}
+async function prevBk(i) { const name = BACKUPS[i]?.name; if (!name) return; const d = await api('/ui/api/backups?preview=' + encodeURIComponent(name)); $('bkName').value = name; $('bkPreview').value = d.preview?.content || ''; }
+async function restoreBk() {
+  if (!$('bkName').value || !$('bkTarget').value.trim()) { toast('Chọn snapshot và nhập file đích', true); return; }
+  if (!confirm('Khôi phục snapshot này về file đích?')) return;
+  try { const d = await api('/ui/api/backups/restore', { method: 'POST', body: JSON.stringify({ backup_name: $('bkName').value, target_path: $('bkTarget').value.trim() }) }); toast('Đã khôi phục: ' + d.path); await loadAll(); } catch (e) { toast(e.message, true); }
+}
+async function rotateTok() {
+  if (!confirm('Xoay token mới?')) return;
+  try { const d = await api('/ui/api/token/rotate', { method: 'POST', body: '{}' }); localStorage.setItem(LS, d.token); $('tokInput').value = d.token; toast('Đã cấp token mới & lưu vào .env'); await loadAll(); } catch (e) { toast(e.message, true); }
+}
+async function killSwitch() {
+  if (!confirm('NGẮT Funnel /mcp và xoay token mới?')) return;
+  try { const d = await api('/ui/api/kill-switch', { method: 'POST', body: '{"rotate_token":true}' }); if (d.new_token) { localStorage.setItem(LS, d.new_token); $('tokInput').value = d.new_token; } toast('Đã ngắt Funnel /mcp và xoay token mới!'); await loadAll(); } catch (e) { toast(e.message, true); }
+}
+async function loadAll() {
+  const curTok = cleanTok(localStorage.getItem(LS) || '');
+  if (!curTok) return;
+  try {
+    await loadState();
+    await Promise.all([loadLogs(), loadBackups()]);
+  } catch (e) {
+    const locked = /429|locked/i.test(e.message || '');
+    const lenNote = curTok.length !== 64 ? ` (đang nhập ${curTok.length} ký tự, cần đủ 64 ký tự hex từ .env)` : '';
+    $('connBadge').className = 'badge bad';
+    $('connBadge').innerHTML = `<span class="dot"></span> ${locked ? 'IP tạm khoá 60s' : 'Lỗi xác thực'}`;
+    $('loginCard').classList.remove('hidden');
+    toast(locked ? 'IP vừa bị tạm khoá 60s — dán đủ 64 ký tự hex hoặc chờ 60s.' : `Sai token${lenNote}`, true);
+  }
+}
+loadAll();
+setInterval(() => { if ($('autoRef')?.checked && !$('appBody').classList.contains('hidden')) loadAll(); }, 5000);
+</script>
+</body>
+</html>

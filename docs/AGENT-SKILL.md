@@ -1,0 +1,135 @@
+---
+name: muse-bridge
+description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán và đọc/tìm/sửa file nguyên tử, chạy pytest an toàn trên máy Windows qua muse-bridge (MCP /mcp, REST /ui/api/tools, hoặc khối bridge-call trên gemini.google.com)."
+---
+
+# `muse-bridge` — Agent Skill Chuẩn Hội Thoại Bắt Tay & Điều Khiển Code
+
+- **Phiên bản:** `0.4.0` (đo ngày `2026-11-18`)
+- **Kho mã nguồn:** `d:\Code\muse-bridge`
+- **Public HTTPS (Tailscale Funnel):** `https://nhn-lenovo.tail2f8d1e.ts.net` (`/mcp`, `/ui`, `/ui/api/*`, bảo toàn `/` → `http://127.0.0.1:8788`)
+- **Local HTTP:** `http://127.0.0.1:8931`
+
+---
+
+## 0. Giao Thức Hội Thoại Bắt Tay & Tự Chẩn Đoán (Kiểu Muse AI)
+
+> **Quy tắc mở đầu phiên:** Ngay khi người dùng gửi Skill này hoặc nhắn *"kết nối"*, *"kiểm tra"*, *"test bridge"*, *"debug"*, hãy hành xử như một đồng đội kỹ thuật — **thử gọi tool thật trước rồi báo cáo lại rõ ràng bằng tiếng Việt**, không trả lời suông lý thuyết.
+
+### Kịch bản 1 — Bắt tay làm quen ngay khi mới kết nối (`Handshake`)
+1. Gọi `repo_list` với `path: "@profiles"` (nếu lượt gọi đầu qua Tailscale Funnel bị cold-start timeout ở tầng mạng, tự động thử lại 1 lần — lượt thứ 2 chạy bình thường). Nếu ở Chế độ B (`gemini.google.com`), xuất 1 khối `bridge-call` và dừng chờ `[MUSE_BRIDGE_RESULT]`.
+2. Phản hồi thân thiện cho người dùng theo mẫu ngắn gọn:
+   - Xác nhận kết nối thông suốt (`URL` đang dùng / latency nếu thấy).
+   - Liệt kê **từng `@profile`** đang bật (`id`, `mode` RW/RO, `path`) và cho biết đích nào là mặc định (`default_profile`).
+   - Đề xuất: *"Bạn muốn mình bắt đầu ở đích nào, hay chạy nhanh 1 vòng tự chẩn đoán (`repo_read` / `repo_status` / `repo_test`) trước?"*
+
+### Kịch bản 2 — Tự chẩn đoán & Debug khi người dùng bảo *"test"* hoặc *"debug"*
+Chạy lần lượt (hoặc theo từng bước nếu dùng `bridge-call`) và **báo cáo từng gạch đầu dòng** kèm `sha256`, số dòng/bytes và mọi lỗi/bẫy gặp phải:
+1. **`repo_list("@profiles")`** → xác nhận các profile đang mở.
+2. **`repo_status`** & **`repo_diff`** (trên `repo` chỉ định hoặc `"default"`) → kiểm tra tình trạng git sạch/đang sửa dở.
+3. **`repo_read`** (ví dụ đọc `@muse-bridge/README.md` hoặc file đích) → kiểm tra lấy được `sha256` & số dòng.
+4. *(Nếu người dùng cho phép test ghi)* **`repo_write` → `repo_replace` → `repo_patch` → `repo_grep`** trên 1 file nháp (ví dụ `museai.md` hoặc `agent_handshake.md` kèm `expected_sha256`) → xác nhận ghi nguyên tử, có backup snapshot và tìm lại được bằng `ripgrep`.
+5. **`repo_test`** (ví dụ `repo="muse-bridge"`, `paths="tests/test_atomic_architecture.py"`) → xác nhận pytest chạy xanh (`exit code 0`).
+6. **Kiểm tra Sandbox:** Thử `repo_read("@muse-bridge/.env")` để xác nhận cầu nối **chặn đúng thiết kế với `[denied_path]`** (nếu không bị chặn phải cảnh báo khẩn cấp ngay).
+
+---
+
+## 1. Xác Định Chế Độ Hoạt Động Của Bạn
+
+1. **Chế độ A — Agent có MCP hoặc HTTP Tool (Meta Muse, Claude Web, ChatGPT Custom GPT Actions, Antigravity, Cursor):**
+   - **MCP Streamable HTTP:** `POST https://nhn-lenovo.tail2f8d1e.ts.net/mcp` (`stateless_http=True`, `json_response=True`, header `Authorization: Bearer <TOKEN>`, `Accept: application/json, text/event-stream`).
+   - **REST / OpenAPI 3.1.0:**
+     - Schema OpenAPI công khai: `GET https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json`
+     - Gọi tool trực tiếp: `POST https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools/<tool_name>` (hoặc `POST .../ui/api/tools` với body `{"tool": "...", "arguments": {...}}`).
+2. **Chế độ B — Web Chat bị khoá mạng outbound (`gemini.google.com`, `chatgpt.com`, `claude.ai`, `claude.com`, `chat.deepseek.com`, `grok.com` chạy trong Chrome với Extension `d:\Code\muse-bridge\browser-bridge\` hoặc Userscript):**
+   - Nếu bạn không có tool HTTP POST trực tiếp tới `nhn-lenovo.tail2f8d1e.ts.net` (kể cả khi người dùng có gửi kèm link OpenAPI để tham khảo schema), **lập tức chuyển sang Chế độ B**: xuất khối `bridge-call` hoặc `[MUSE_BRIDGE_CALL tool="..."] ... [/MUSE_BRIDGE_CALL]`:
+
+````markdown
+```bridge-call
+{"tool": "repo_list", "arguments": {"path": "@profiles"}}
+```
+````
+
+   - Hoặc bọc thẻ `[MUSE_BRIDGE_CALL]` trong fenced block để bảo toàn tuyệt đối dấu backtick và xuống dòng:
+````markdown
+```text
+[MUSE_BRIDGE_CALL tool="repo_read"]
+{"path": "@smart-ai-router/README.md"}
+[/MUSE_BRIDGE_CALL]
+```
+````
+
+   - **4 Quy Tắc Vàng Cho Web Chat (Chế độ B — BẮT BUỘC):**
+     1. **Bọc trong code fence (```` ``` ````) & đặt khối lệnh ở CUỐI CÙNG tin nhắn — KHÔNG viết thêm câu kết phía sau:** Giúp Markdown không nuốt dấu backtick `` ` `` bên trong JSON và giúp Extension biết AI đã xong stream để `Auto-Run` bấm Gửi tức thì.
+     2. **Mỗi lượt chỉ xuất ĐÚNG 1 khối lệnh** rồi dừng lại chờ `[MUSE_BRIDGE_RESULT]` (tuyệt đối không bịa nội dung file hay hash `sha256`).
+     3. **`repo_replace` gọn nhẹ:** Chỉ trích **1–2 dòng neo duy nhất** gần điểm sửa vào `"old"` (KHÔNG chép lại cả file dài vào `"old"`/`"new"`); chỉ dùng `content` + `expected_sha256` khi muốn ghi đè toàn bộ file.
+     4. **Gặp `[sha256_mismatch]`:** Luôn gọi lại `repo_read` để kiểm tra xem nội dung vừa rồi đã được ghi ở lượt trước chưa trước khi sửa tiếp.
+
+   - Trình duyệt Chrome phía người dùng sẽ tự bắt khối lệnh, gọi `muse-bridge` trên máy thật, rồi dán phản hồi `[MUSE_BRIDGE_RESULT tool="..." ok=...]` vào ô chat kế tiếp.
+
+---
+
+## 2. Quy Trình Làm Việc 4 Bước (Sửa Code Hàng Ngày)
+
+### Bước 1 — Tự khám phá đích đang mở (`@profiles`)
+```json
+{"tool": "repo_list", "arguments": {"path": "@profiles"}}
+```
+- Truy cập file trong profile: **`@<profile_id>/đường/dẫn`** (ví dụ `@muse-bridge/app/config.py`).
+- Dùng đường dẫn tương đối (`app/config.py`) để trỏ vào `default_profile`.
+- Với 4 tool git/test (`repo_status`, `repo_diff`, `repo_patch`, `repo_test`), truyền `repo: "<profile_id>"` (hoặc `"default"`).
+
+### Bước 2 — Đọc file & lấy `sha256` trước khi sửa
+```json
+{"tool": "repo_read", "arguments": {"path": "@smart-ai-router/src/main.py", "offset": 1, "limit": 400}}
+```
+Lưu lại giá trị `"sha256"` trả về. CẤM đoán mò hash hoặc nội dung file.
+
+### Bước 3 — Sửa file nguyên tử (`repo_replace` ưu tiên hơn `repo_write`)
+- **Sửa từng phần / nhiều đoạn (ưu tiên):** gọi `repo_replace` kèm `expected_sha256`, truyền `old`/`new` ngắn gọn (**chỉ 1–2 dòng neo** ở `"old"`, tránh chép nguyên tệp) hoặc `edits: [{"old": "...", "new": "...", "count": 1}]`; hoặc dùng fallback `content` toàn tệp (vẫn bắt buộc `expected_sha256`).
+- **Tạo mới hoặc ghi lại toàn bộ file:** gọi `repo_write` (bắt buộc `expected_sha256` nếu file đã tồn tại).
+- **Vá git diff:** gọi `repo_patch` kèm `diff` unified hợp lệ và `repo: "<profile_id>"`.
+- Mỗi lệnh ghi đều trả về `new_sha256` mới nhất để sửa tiếp bước sau không cần đọc lại file.
+
+### Bước 4 — Chạy kiểm thử (`repo_test`) & xem diff (`repo_diff`) trước khi chốt
+```json
+{"tool": "repo_test", "arguments": {"repo": "smart-ai-router", "paths": "tests"}}
+```
+Chỉ chạy test trong `tests/` của `repo` cho phép; env đã được xoá sạch biến chứa `TOKEN`/`KEY`/`SECRET`/`PASSWORD`.
+
+---
+
+## 3. Lệnh Copy-Paste Kiểm Chứng (REST & MCP)
+
+```bash
+# Kiểm tra REST Tool Dispatcher (cần Bearer token):
+curl -s -X POST "https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools/repo_list" \
+  -H "Authorization: Bearer $MUSE_BRIDGE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"path": "@profiles"}'
+
+# Kiểm tra OpenAPI schema (công khai):
+curl -s "https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json" | head -c 400
+```
+
+---
+
+## 4. Điều Đã Nói SAI → Số Đúng & Bảng Xử Lý Lỗi
+
+| Điều dễ sai / Mã lỗi | Cách xử lý đúng (Đo 2026-11-18) |
+|---|---|
+| `SAI-01`: Gửi `OPTIONS` / `fetch` từ trình duyệt bị CORS hoặc thiếu `Private-Network` | Phải gọi `/ui/api/tools` (đã mở `Access-Control-Allow-Origin: *` và `Access-Control-Allow-Private-Network: true`). Trên Tailscale Funnel, `/` trỏ port `8788`, chỉ `/ui/*` và `/mcp` trỏ vào `muse-bridge` (`8931`). |
+| `SAI-02`: Bịa đường dẫn Windows hoặc gọi `providers.json`, `.env`, `.git/hooks/*` | Sandbox chặn cứng (`denied_path` / `git_write_forbidden`). Chỉ gọi qua `@<profile_id>/...` lấy từ `repo_list("@profiles")`. |
+| `SAI-03`: Ghi file thiếu `expected_sha256` hoặc dùng phiên bản `"MCP 2.0.0"` | SDK thật là `mcp 1.26.0` (`2025-06-18`); luôn truyền `expected_sha256` khi sửa/ghi đè file cũ. |
+| `[profile_paused]` | Chủ máy vừa bấm **Tạm dừng** profile trên `/ui`. **DỪNG NGAY** với profile đó và báo người dùng (không thử lặp để tránh bị `ip_locked`). |
+| `[sha256_mismatch]` | File trên đĩa vừa thay đổi: gọi lại `repo_read` để lấy `sha256` mới nhất rồi thử lại 1 lần. |
+| `[read_only_violation]` / `[outside_allowed_roots]` | Profile đang ở chế độ Chỉ đọc (`ro`) hoặc đường dẫn nằm ngoài `read_roots`/`write_roots`. Báo người dùng bật RW trên `/ui`. |
+| **Tunnel Cold-Start Timeout** (lượt gọi đầu từ VM bị timeout) | Đo thực tế từ Meta Muse VM (`2026-11-18`): cú gọi đầu tiên khi Tailscale Funnel mới đánh thức có thể timeout ở tầng mạng. **Hãy thử gọi lại (retry) 1 lần** — lượt thứ 2 sẽ phản hồi bình thường (`2.49–52.63 ms` cho `repo_read`, ~2s cả vòng VM). |
+| `repo_patch` trên Windows (`SAI-14`) | Đã vá từ `2026-11-18 14:33`: `repo_patch` tự thêm `\n` cuối diff, chạy `-c core.autocrlf=false apply --ignore-space-change --recount` và khôi phục chuẩn `CRLF`/`LF` gốc của file nên áp được bình thường cả diff có dòng context. |
+
+---
+
+## 5. Điều Kiện Dừng & Chưa Verify
+
+- **Điều kiện dừng:** Dừng ngay và báo cho người dùng nếu gặp `[profile_paused]`, `[ip_locked]`, `[denied_path]` (trừ khi đang chủ động chạy bài test sandbox mục 0.6) hoặc `pytest` fail mà không thể sửa trong `write_roots`. Tuyệt đối không vòng qua `.git/hooks`, NTFS ADS `::$DATA`, hay cài gói mới ngoài phạm vi yêu cầu.
+- **Đã verify / Chưa verify (tính tới `2026-11-18 17:43`):** Đã nghiệm thu đủ **9/9 tools + chặn `[denied_path]`** (`.env`, `providers.json`) trực tiếp từ Meta Muse VM qua Tailscale Funnel `/mcp`, nghiệm thu **ChatGPT Web (`chatgpt.com`)** qua Extension (`repo_list`, `repo_replace`, `repo_read`), nghiệm thu **`gemini.google.com` Auto-Run** (**9 lệnh liên tiếp trong 61 giây**: `repo_list` `0.17–144.24 ms`, `repo_read` `2.92–10.05 ms`), nghiệm thu **`claude.com` Auto-Run (`v0.4.6`)** (`repo_list @profiles` `0.22 ms`, `repo_read` `4.01–15.97 ms`, `repo_search`/`query` → `repo_grep` `146.28 ms`), và pass `33/33` pytest; chỉ còn các trang phụ (`aistudio.google.com`, `chat.deepseek.com`, `grok.com`) chưa bấm thử trực tiếp trên trình duyệt.

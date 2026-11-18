@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Muse Bridge Extension</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; width: 320px; margin: 0; padding: 14px; background: #f8fafc; color: #0f172a; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  label { display: block; font-size: 12px; color: #475569; margin: 8px 0 4px; font-weight: 600; }
+  input[type="text"], input[type="password"] { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; background: #fff; }
+  .row { display: flex; gap: 6px; margin-top: 8px; }
+  button { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; font-weight: 600; font-size: 12px; }
+  button.pri { background: #2563eb; color: #fff; border-color: #2563eb; }
+  .chk { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; cursor: pointer; }
+  #status { margin-top: 10px; padding: 8px; border-radius: 8px; background: #fff; border: 1px solid #e2e8f0; font-size: 12px; line-height: 1.4; }
+</style>
+</head>
+<body>
+  <h1>🔌 Muse Bridge Extension</h1>
+  <label>Bridge URL (Localhost hoặc Tailscale Funnel)</label>
+  <input id="bridgeUrl" type="text" placeholder="http://127.0.0.1:8931">
+  <div class="row">
+    <button type="button" id="presetLocal">Localhost :8931</button>
+    <button type="button" id="presetFunnel">Tailscale Funnel</button>
+  </div>
+  <label>Bearer Token (MUSE_BRIDGE_TOKEN)</label>
+  <input id="token" type="password" placeholder="Dán token từ .env...">
+  <label class="chk"><input id="autoRun" type="checkbox"> Tự chạy bridge-call &amp; tự gửi kết quả (Auto-Run)</label>
+  <div class="row" style="margin-top:12px">
+    <button type="button" class="pri" id="saveBtn">Lưu</button>
+    <button type="button" id="pingBtn">Kiểm tra kết nối</button>
+  </div>
+  <div id="status">Sẵn sàng. Sau khi lưu, mở gemini.google.com và bấm "Nạp SKILL.md".</div>
+  <script src="popup.js"></script>
+</body>
+</html>

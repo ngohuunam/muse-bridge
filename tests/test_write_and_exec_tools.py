@@ -1,0 +1,227 @@
+"""Test-First (TDD) cho Write & Exec Tool Atoms: repo_write, repo_replace, repo_patch, repo_test."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import app.auth as auth_mod
+import app.sandbox as sb_mod
+from app.auth import BridgeAuthGuard
+from app.config import BridgeSettings
+from app.main import repo_patch, repo_read, repo_replace, repo_test, repo_write
+from app.sandbox import PathSandbox
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+@pytest.fixture
+def write_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "code"
+    repo = root / "writable-repo"
+    ro_repo = root / "readonly-repo"
+    logs_dir = tmp_path / "logs"
+    (repo / "tests").mkdir(parents=True)
+    ro_repo.mkdir(parents=True)
+    (logs_dir / "backups").mkdir(parents=True)
+
+    (repo / "mod.py").write_bytes(b"a = 1\r\nb = 2\r\nc = 3\r\n")
+    (repo / "providers.json").write_text('{"k":"v"}\n', encoding="utf-8")
+    (repo / "tests" / "test_sample.py").write_text(
+        "import os\n"
+        "def test_env_clean():\n"
+        "    assert 'MUSE_BRIDGE_TOKEN' not in os.environ\n"
+        "    assert 'SECRET_API_KEY' not in os.environ\n",
+        encoding="utf-8",
+    )
+    (ro_repo / "other.py").write_text("x = 1\n", encoding="utf-8")
+
+    _git(repo, "init", "--template=")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "add", "mod.py", "tests/test_sample.py")
+    _git(repo, "commit", "-m", "init")
+
+    cfg = BridgeSettings(
+        read_roots=[str(root)],
+        write_roots=[str(repo)],
+        logs_dir=logs_dir,
+        token="secret-bridge-token",
+    )
+    monkeypatch.setenv("MUSE_BRIDGE_TOKEN", "secret-bridge-token")
+    monkeypatch.setenv("SECRET_API_KEY", "secret-key-leak-check")
+    monkeypatch.setattr(sb_mod, "sandbox", PathSandbox(cfg))
+    monkeypatch.setattr(auth_mod, "auth_guard", BridgeAuthGuard(cfg))
+    return root
+
+
+def test_repo_write_create_and_sha_concurrency(write_env: Path) -> None:
+    new_file = write_env / "writable-repo" / "fresh.txt"
+    w1 = repo_write(str(new_file), "hello\nworld\n")
+    assert w1["created"] is True
+    assert len(w1["new_sha256"]) == 64
+
+    with pytest.raises(ValueError) as exc_bad:
+        repo_write(str(new_file), "overwrite without sha\n")
+    assert "sha256_mismatch" in str(exc_bad.value)
+
+    w2 = repo_write(str(new_file), "hello\nupdated\n", expected_sha256=w1["new_sha256"])
+    assert w2["created"] is False
+    assert w2["new_sha256"] != w1["new_sha256"]
+
+    with pytest.raises(ValueError):
+        repo_write(str(write_env / "readonly-repo" / "other.py"), "hack")
+
+
+def test_repo_replace_single_and_atomic_multi_edit(write_env: Path) -> None:
+    mod = write_env / "writable-repo" / "mod.py"
+    meta = repo_read(str(mod))
+
+    with pytest.raises(ValueError) as exc_atomic:
+        repo_replace(
+            str(mod),
+            expected_sha256=meta["sha256"],
+            edits=[
+                {"old": "a = 1", "new": "a = 10", "count": 1},
+                {"old": "NON_EXISTENT", "new": "x = 9", "count": 1},
+            ],
+        )
+    assert "edit_target_not_found" in str(exc_atomic.value)
+    assert mod.read_bytes() == b"a = 1\r\nb = 2\r\nc = 3\r\n"
+
+    ok = repo_replace(
+        str(mod),
+        expected_sha256=meta["sha256"],
+        edits=[
+            {"old": "a = 1", "new": "a = 10", "count": 1},
+            {"old": "c = 3", "new": "c = 30", "count": 1},
+        ],
+    )
+    assert ok["replacements"] == 2
+    assert mod.read_bytes() == b"a = 10\r\nb = 2\r\nc = 30\r\n"
+
+    # Fallback content toàn tệp (với expected_sha256 đúng) & khôi phục khi web chat mất dấu backtick
+    md = write_env / "writable-repo" / "chat_note.md"
+    w_md = repo_write(str(md), "Line 1 with `muse-bridge` ok.\r\n")
+    r_md = repo_replace(
+        str(md),
+        expected_sha256=w_md["new_sha256"],
+        content="Line 1 with `muse-bridge` ok.\r\nLine 2\r\n",
+    )
+    assert r_md["replacements"] == 1
+    stripped_old = "Line 1 with muse-bridge ok.\r\nLine 2\r\n"
+    r_bt = repo_replace(
+        str(md),
+        expected_sha256=r_md["new_sha256"],
+        old=stripped_old,
+        new=stripped_old + "Line 3 — ChatGPT",
+    )
+    assert r_bt["replacements"] == 1
+    final_txt = md.read_text(encoding="utf-8")
+    assert "`muse-bridge`" in final_txt
+    assert final_txt.endswith("Line 3 — ChatGPT")
+
+
+def test_repo_patch_validates_diff_and_applies(write_env: Path) -> None:
+    good_diff = (
+        "diff --git a/mod.py b/mod.py\n"
+        "--- a/mod.py\n"
+        "+++ b/mod.py\n"
+        "@@ -1,3 +1,3 @@\n"
+        "-a = 1\r\n"
+        "+a = 42\r\n"
+        " b = 2\r\n"
+        " c = 3\r\n"
+    )
+    res = repo_patch(good_diff, repo="writable-repo")
+    assert res["files"][0]["path"].endswith("mod.py")
+    assert len(res["files"][0]["new_sha256"]) == 64
+
+    # Unified diff LF thiếu newline cuối + lệch hunk count vẫn vá được file CRLF và giữ nguyên CRLF
+    crlf_mod = write_env / "writable-repo" / "mod.py"
+    lf_on_crlf_diff = (
+        "diff --git a/mod.py b/mod.py\n"
+        "--- a/mod.py\n"
+        "+++ b/mod.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        "-a = 42\n"
+        "+a = 99\n"
+        " b = 2"
+    )
+    res_crlf = repo_patch(lf_on_crlf_diff, repo="writable-repo")
+    assert b"\r\n" in crlf_mod.read_bytes()
+    assert res_crlf["files"][0]["new_sha256"] != res["files"][0]["new_sha256"]
+
+    # File LF thuần khi vá qua repo_patch không bị Windows autocrlf chuyển thành CRLF
+    lf_file = write_env / "writable-repo" / "lf_notes.txt"
+    lf_file.write_bytes(b"line1\nline2\n")
+    lf_diff = (
+        "diff --git a/lf_notes.txt b/lf_notes.txt\n"
+        "--- a/lf_notes.txt\n"
+        "+++ b/lf_notes.txt\n"
+        "@@ -1,2 +1,3 @@\n"
+        " line1\n"
+        " line2\n"
+        "+line3"
+    )
+    repo_patch(lf_diff, repo="writable-repo")
+    lf_bytes = lf_file.read_bytes()
+    assert b"line3" in lf_bytes and b"\r\n" not in lf_bytes
+
+    bad_diff = (
+        "diff --git a/providers.json b/providers.json\n"
+        "--- a/providers.json\n"
+        "+++ b/providers.json\n"
+        "@@ -1 +1 @@\n-{\"k\":\"v\"}\n+{\"k\":\"pwn\"}\n"
+    )
+    with pytest.raises(ValueError):
+        repo_patch(bad_diff, repo="writable-repo")
+
+
+def test_repo_test_strips_secrets_blocks_invalid_paths_and_kills_timeout(
+    write_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res = repo_test(paths=["tests/test_sample.py"], repo="writable-repo", timeout_s=30)
+    assert res["passed"] is True
+    assert res["exit_code"] == 0
+
+    with pytest.raises(ValueError) as exc_flag:
+        repo_test(paths=["--version"], repo="writable-repo")
+    assert "invalid_test_path" in str(exc_flag.value)
+
+    with pytest.raises(ValueError) as exc_outside:
+        repo_test(paths=["mod.py"], repo="writable-repo")
+    assert "invalid_test_path" in str(exc_outside.value)
+
+    # Giả lập timeout để kiểm tra taskkill /F /T /PID trên Windows
+    killed_cmds: list[list[str]] = []
+
+    class FakeProc:
+        pid = 999999
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            raise subprocess.TimeoutExpired(cmd="pytest", timeout=timeout or 1)
+
+        def kill(self) -> None:
+            pass
+
+    def fake_popen(*_args: object, **_kwargs: object) -> FakeProc:
+        return FakeProc()
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        killed_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(ValueError) as exc_to:
+        repo_test(paths=["tests/test_sample.py"], repo="writable-repo", timeout_s=1)
+    assert "timeout_killed" in str(exc_to.value)
+    if os.name == "nt":
+        assert any("taskkill" in c[0].lower() and "999999" in c for c in killed_cmds)
+    assert sys.executable  # keep import clean
