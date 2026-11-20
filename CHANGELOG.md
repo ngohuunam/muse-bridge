@@ -14,6 +14,7 @@ Mọi thay đổi quan trọng của dự án được ghi nhận tại đây th
 ### Changed
 - `app/main.py`: import + đăng ký 6 tool mới, thêm vào `__all__` (110 → 122 dòng, vẫn ≤ 140).
 - Docs đồng bộ: `README.md`, `SPEC.md` (§3.6), `docs/AGENT-SKILL.md` (Bước 3d), `AGENTS.md` + 4 file rule sync, `docs/ATOMIC-ARCHITECTURE-GUIDE.md`.
+- `docs/AGENT-SKILL.md`: tích hợp mục **⭐ CẬP NHẬT BẢN MỚI** ngay đầu file — bảng thay đổi theo phiên bản (0.4.2/0.4.3/0.5.0) + thói quen cần đổi cho agent đã từng kết nối, dùng chung một file/prompt duy nhất với agent mới; sửa luôn dòng version đầu file (0.4.0 → 0.5.0) và mục Đã verify (18 tools, 39/39 pytest).
 
 ### Verified
 - `pytest`: **39/39 passed** — thêm `test_repo_move_and_restore_trash`, `test_repo_read_write_many` (kèm kiểm chứng tính nguyên tử tiền kiểm của lô), `test_repo_binary_roundtrip_chunks` (roundtrip 76.800 bytes qua chunk, đối chiếu sha256); cập nhật `test_atomic_architecture` (21 atoms, 18 tools) và `test_mcp_http_e2e` (`tools: 18`).

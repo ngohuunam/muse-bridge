@@ -5,10 +5,26 @@ description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán v�
 
 # `muse-bridge` — Agent Skill Chuẩn Hội Thoại Bắt Tay & Điều Khiển Code
 
-- **Phiên bản:** `0.4.0` (đo ngày `2026-11-18`)
+- **Phiên bản:** `0.5.0` (cập nhật `2026-11-20`)
 - **Kho mã nguồn:** `d:\Code\muse-bridge`
 - **Public HTTPS (Tailscale Funnel):** `https://nhn-lenovo.tail2f8d1e.ts.net` (`/mcp`, `/ui`, `/ui/api/*`, bảo toàn `/` → `http://127.0.0.1:8788`)
 - **Local HTTP:** `http://127.0.0.1:8931`
+
+---
+
+## ⭐ CẬP NHẬT BẢN MỚI — AGENT ĐÃ TỪNG KẾT NỐI ĐỌC MỤC NÀY TRƯỚC (agent mới đọc luôn một thể, KHÔNG có prompt thứ hai)
+
+> **Thiết kế 1 file duy nhất:** File skill này phục vụ cả hai đối tượng trong **cùng một prompt** — agent mới kết nối lần đầu (đọc toàn bộ từ Mục 0 trở đi) và agent đã từng làm việc với bản cũ (chỉ cần đọc mục này để nắm phần thay đổi, phần thân skill phía dưới đã tích hợp sẵn mọi nội dung mới). **Không tồn tại file/prompt "cập nhật" riêng** — đừng đi tìm, đừng yêu cầu người dùng gửi thêm.
+
+**Bạn đang ở bản nào?** Gọi `GET /healthz` (không cần token): trường `tools` cho biết số tool của server đang chạy — `9` = v0.4.1 trở xuống, `10` = v0.4.2, `12` = v0.4.3, `18` = **v0.5.0 (bản skill này)**. Nếu số tool của server nhỏ hơn của skill, báo người dùng restart bridge trên System Tray rồi mới dùng tool mới.
+
+| Phiên bản | Thay đổi agent cần biết |
+|---|---|
+| **v0.4.2** (2026-11-19) | Thêm tool thứ 10 `repo_delete` (xoá mềm vào `logs/trash/`, xem Bước 3b) + **mô hình quyền 3 cấp `ro`/`rw`/`rwd`**: xoá cần profile `rwd`, ở `rw` sẽ nhận `[delete_not_allowed]`. `/healthz` báo 10 tools. |
+| **v0.4.3** (2026-11-20) | Thêm `repo_commit` + `repo_push` (Bước 3c) — agent **tự commit/push được**, không cần nhờ người dùng gõ git nữa. Profile `rw` là đủ. Lưu ý repo `muse-bridge` có pre-commit guard: commit tự chạy kiểm tra kiến trúc + full pytest, và badge Tests trong README phải khớp số test thật thì commit mới qua. |
+| **v0.5.0** (2026-11-20) | Thêm 6 tools (Bước 3d): `repo_move`, `repo_restore` (khôi phục từ trash qua tool — **khỏi vào Web UI**), `repo_read_many`/`repo_write_many` (**ưu tiên dùng khi đụng ≥ 3 file** — gọi lẻ từng file rất dễ dính rate limit 60/phút → `429`), `repo_read_binary`/`repo_write_binary` (file nhị phân & file > 64 KB, truyền chunk base64 ≤ 45 KB). `/healthz` báo 18 tools; pytest **39/39**. |
+
+**Thói quen cần đổi nếu bạn quen bản cũ:** (1) cần đọc/ghi nhiều file → dùng bản `_many` trước, chỉ dùng bản đơn khi đúng 1–2 file; (2) file ảnh/nhị phân → dùng bản `_binary`, đừng cố `repo_read`/`repo_write` (chỉ text, cắt ở 64 KB); (3) xoá nhầm → `repo_restore`, đừng báo người dùng tự vào UI; (4) xong việc trong repo có git → chủ động đề xuất `repo_commit` + `repo_push` thay vì để working tree treo.
 
 ---
 
@@ -148,7 +164,7 @@ curl -s "https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json" | head -c 400
 ## 5. Điều Kiện Dừng & Chưa Verify
 
 - **Điều kiện dừng:** Dừng ngay và báo cho người dùng nếu gặp `[profile_paused]`, `[ip_locked]`, `[denied_path]` (trừ khi đang chủ động chạy bài test sandbox mục 0.6) hoặc `pytest` fail mà không thể sửa trong `write_roots`. Tuyệt đối không vòng qua `.git/hooks`, NTFS ADS `::$DATA`, hay cài gói mới ngoài phạm vi yêu cầu.
-- **Đã verify / Chưa verify (tính tới `2026-11-19 14:00`):** Đã nghiệm thu **10/10 tools** (`repo_delete` thêm ở `v0.4.2`, verify trên production: xoá thật → `logs/trash/`, guard `sha256_mismatch`/`delete_root_forbidden`/`recursive_required`/`delete_not_allowed`/`denied_path` đều chạy đúng) và chặn `[denied_path]` (`.env`, `providers.json`) trực tiếp từ Meta Muse VM qua Tailscale Funnel `/mcp`, nghiệm thu **ChatGPT Web (`chatgpt.com`)** qua Extension (`repo_list`, `repo_replace`, `repo_read`), nghiệm thu **`gemini.google.com` Auto-Run** (**9 lệnh liên tiếp trong 61 giây**: `repo_list` `0.17–144.24 ms`, `repo_read` `2.92–10.05 ms`), nghiệm thu **`claude.com` Auto-Run (`v0.4.6`)** (`repo_list @profiles` `0.22 ms`, `repo_read` `4.01–15.97 ms`, `repo_search`/`query` → `repo_grep` `146.28 ms`), và pass `35/35` pytest; chỉ còn các trang phụ (`aistudio.google.com`, `chat.deepseek.com`, `grok.com`) chưa bấm thử trực tiếp trên trình duyệt.
+- **Đã verify / Chưa verify (tính tới `2026-11-20 08:20`):** Đã nghiệm thu **12/12 tools tới v0.4.3** trên production (`repo_delete` ở `v0.4.2`: xoá thật → `logs/trash/`, guard `sha256_mismatch`/`delete_root_forbidden`/`recursive_required`/`delete_not_allowed`/`denied_path` đều chạy đúng; `repo_commit`/`repo_push` ở `v0.4.3`: commit thật `354dae8` + push lên GitHub thành công) và **6 tools của v0.5.0** (`repo_move`, `repo_restore`, `repo_read_many`, `repo_write_many`, `repo_read_binary`, `repo_write_binary`) đã pass test tự động trong bộ **39/39 pytest** (gồm roundtrip binary 76.800 bytes đối chiếu sha256 và vòng tròn move → delete → restore), chờ smoke-test live sau khi người dùng restart bridge và chặn `[denied_path]` (`.env`, `providers.json`) trực tiếp từ Meta Muse VM qua Tailscale Funnel `/mcp`, nghiệm thu **ChatGPT Web (`chatgpt.com`)** qua Extension (`repo_list`, `repo_replace`, `repo_read`), nghiệm thu **`gemini.google.com` Auto-Run** (**9 lệnh liên tiếp trong 61 giây**: `repo_list` `0.17–144.24 ms`, `repo_read` `2.92–10.05 ms`), nghiệm thu **`claude.com` Auto-Run (`v0.4.6`)** (`repo_list @profiles` `0.22 ms`, `repo_read` `4.01–15.97 ms`, `repo_search`/`query` → `repo_grep` `146.28 ms`), và pass `39/39` pytest; chỉ còn các trang phụ (`aistudio.google.com`, `chat.deepseek.com`, `grok.com`) chưa bấm thử trực tiếp trên trình duyệt.
 
 ---
 

@@ -61,7 +61,7 @@ tailscale funnel status
    - **Authentication / Header:**
      - Nếu chọn *Bearer Token*: dán giá trị `MUSE_BRIDGE_TOKEN` trong [`.env`](file:///d:/Code/muse-bridge/.env).
      - Nếu chọn *Custom Header*: `Authorization` = `Bearer <MUSE_BRIDGE_TOKEN>`.
-   - Đính kèm hoặc dán nội dung file [AGENT-SKILL.md](file:///d:/Code/muse-bridge/docs/AGENT-SKILL.md) (hoặc tải bản có sẵn danh sách `@profiles` từ nút **⬇ Tải `SKILL.md`** trên `/ui`) vào System Instructions / phiên chat của Muse.
+   - Đính kèm hoặc dán nội dung file [AGENT-SKILL.md](file:///d:/Code/muse-bridge/docs/AGENT-SKILL.md) (hoặc tải bản có sẵn danh sách `@profiles` từ nút **⬇ Tải `SKILL.md`** trên `/ui`) vào System Instructions / phiên chat của Muse. *(Từ v0.5.0, file skill này tích hợp sẵn mục ⭐ CẬP NHẬT BẢN MỚI cho agent đã từng kết nối — một file duy nhất cho cả agent mới và agent cũ, không có prompt cập nhật riêng.)*
 2. **Câu lệnh test đầu tiên gửi cho Muse AI:**
    ```text
    Hãy gọi repo_list với path="@profiles" để xem các đích đang mở trên máy tôi, sau đó đọc file @muse-bridge/README.md và kiểm tra repo_status của @smart-ai-router.
