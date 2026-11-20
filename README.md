@@ -1,10 +1,10 @@
 # `muse-bridge` — Cầu Nối Đa AI Agent (Muse AI, Gemini Web, ChatGPT, Claude) Trên Windows
 
-[![Version](https://img.shields.io/badge/Version-0.4.3-blue)](file:///d:/Code/muse-bridge/CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/Tests-36%2F36%20Passing-brightgreen)](file:///d:/Code/muse-bridge/tests/)
+[![Version](https://img.shields.io/badge/Version-0.5.0-blue)](file:///d:/Code/muse-bridge/CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/Tests-39%2F39%20Passing-brightgreen)](file:///d:/Code/muse-bridge/tests/)
 [![MCP](https://img.shields.io/badge/MCP-1.26.0%20(2025--06--18)-purple)](file:///d:/Code/muse-bridge/SPEC.md)
 
-- **Phiên bản:** 0.4.3
+- **Phiên bản:** 0.5.0
 - **Kho mã nguồn:** `d:\Code\muse-bridge`
 - **Mục đích:** Cho phép AI Agent từ xa hoặc nền web đọc, tìm regex (`ripgrep`), xem `git status`/`git diff`, sửa file nguyên tử (`expected_sha256` + backup snapshot) và chạy `pytest` an toàn trên máy Windows thông qua:
   - **Cách 1 (MCP & OpenAPI/REST):** MCP Streamable HTTP (`POST /mcp`) cho **Muse AI**, Claude Web, Antigravity, Cursor; và REST/OpenAPI `3.1.0` (`GET /ui/api/openapi.json`, `POST /ui/api/tools`) cho **ChatGPT Custom GPT Actions** & HTTP Agents.
@@ -37,7 +37,7 @@ python -c "import secrets; print('MUSE_BRIDGE_TOKEN=' + secrets.token_hex(32))"
 - Kiểm tra server đang sống tại cổng `8931`:
   ```powershell
   curl.exe -s http://127.0.0.1:8931/healthz
-  # Kỳ vọng: {"status":"ok","version":"0.4.3","tools":12}
+  # Kỳ vọng: {"status":"ok","version":"0.5.0","tools":18}
   ```
 - Mở [`.env`](file:///d:/Code/muse-bridge/.env) để copy giá trị `MUSE_BRIDGE_TOKEN=...` (dùng cho bước đăng nhập UI và cấu hình Agent).
 
@@ -117,7 +117,7 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://nhn-lenovo.tail2f8d1e.ts.
 
 ---
 
-## 4. Danh Sách 12 Tools Chính Thức
+## 4. Danh Sách 18 Tools Chính Thức
 
 | Nhóm | Tool | Mô tả |
 |---|---|---|
@@ -133,20 +133,26 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://nhn-lenovo.tail2f8d1e.ts.
 | Write | `repo_delete` | **Chỉ profile `rwd`.** Đưa tệp/thư mục vào `logs/trash/` (phục hồi được), chặn xoá root/profile, `recursive=true` cho thư mục |
 | Write | `repo_commit` | **Profile `rw` trở lên.** Stage thay đổi (trừ deny list + `exclude`) rồi `git commit -m`; chặn commit file nhạy cảm, `[nothing_to_commit]` khi không có gì staged |
 | Write | `repo_push` | **Profile `rw` trở lên.** `git push <remote> <branch>` (mặc định branch hiện tại), remote/branch được kiểm tra chặt, timeout tối đa 300s |
+| Write | `repo_move` | Đổi tên/di chuyển tệp/thư mục trong `write_roots` (đích phải chưa tồn tại, chặn di chuyển gốc profile, hỗ trợ `expected_sha256`) |
+| Write | `repo_restore` | Liệt kê `logs/trash/` hoặc khôi phục 1 mục đã xoá mềm về `dest_path` chỉ định |
+| Read | `repo_read_many` | Đọc tối đa 20 file trong 1 lần gọi (lỗi từng file báo riêng) — tránh dính rate limit khi đồng bộ nhiều file |
+| Write | `repo_write_many` | Ghi tối đa 20 file trong 1 lần gọi, kiểm tra toàn bộ `expected_sha256` trước khi ghi bất kỳ file nào |
+| Read | `repo_read_binary` | Đọc 1 chunk của file bất kỳ dạng base64 (mặc định 32 KB, tối đa 45 KB/chunk), kèm `sha256` toàn file — đọc được ảnh/file lớn theo chunk |
+| Write | `repo_write_binary` | Ghi 1 chunk base64 (`append=false` ghi nguyên tử + backup, `append=true` nối tiếp) — tải file nhị phân/file lớn lên theo chunk |
 
 ### Cấp quyền Profile (`mode`)
 
 | Mode | Cấp | Tool được phép |
 |---|---|---|
 | `ro` — Chỉ đọc | 0 | `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff` |
-| `rw` — Đọc & Ghi | 1 | + `repo_write`, `repo_replace`, `repo_patch`, `repo_commit`, `repo_push` |
+| `rw` — Đọc & Ghi | 1 | + `repo_write`, `repo_replace`, `repo_patch`, `repo_commit`, `repo_push`, `repo_move`, `repo_restore`, `repo_write_many`, `repo_write_binary` |
 | `rwd` — Đọc, Ghi & Xoá | 2 | + `repo_delete` (chuyển vào `logs/trash/`) |
 
 Cấu hình tại `/ui` → tab **Đích làm việc**, hoặc qua `POST /ui/api/profiles|toggle` với `mode` = `ro` / `rw` / `rwd`.
 
 ---
 
-## 5. Kiểm Thử (`36/36 Passing`) & Kết Quả Đo Thực Tế (`2026-11-18`)
+## 5. Kiểm Thử (`39/39 Passing`) & Kết Quả Đo Thực Tế (`2026-11-18`)
 
 ```powershell
 python d:\Code\muse-bridge\scripts\sync_repo_rules.py --check
@@ -157,7 +163,7 @@ python -m pytest -v
 | Phép đo | Kết quả quan sát |
 |---|---|
 | `python -m pytest -v` (toàn suite 7 files) | **33/33 PASSED** (`25.50s`, 0 skipped, 0 errors, đã kiểm cả `repo_replace` fallback/backtick, `SAI-14` & REST tool alias `repo_search` → `repo_grep`) |
-| `GET http://127.0.0.1:8931/healthz` | `200 OK` (`{"status":"ok","version":"0.4.3","tools":12}`) |
+| `GET http://127.0.0.1:8931/healthz` | `200 OK` (`{"status":"ok","version":"0.5.0","tools":18}`) |
 | `OPTIONS https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools` | `204 No Content` (`access-control-allow-origin: *`, `access-control-allow-private-network: true`) |
 | `GET https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json` | `200 OK` (`openapi: 3.1.0`, `10` paths công khai) |
 | `POST https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools/repo_list` (`@profiles`) | `200 OK` (`5.3 ms`, `ok: True`, `["smart-ai-router", "muse-bridge"]`) |

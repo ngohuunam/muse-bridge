@@ -17,7 +17,10 @@ from app.config import VERSION, settings
 from app.tool_atoms.delete_tools import repo_delete
 from app.tool_atoms.exec_tools import repo_test
 from app.tool_atoms.git_read_tools import repo_diff, repo_status
+from app.tool_atoms.batch_tools import repo_read_many, repo_write_many
+from app.tool_atoms.binary_tools import repo_read_binary, repo_write_binary
 from app.tool_atoms.git_write_tools import repo_commit, repo_push
+from app.tool_atoms.move_tools import repo_move, repo_restore
 from app.tool_atoms.read_fs_tools import repo_list, repo_read
 from app.tool_atoms.search_tools import repo_grep
 from app.tool_atoms.write_tools import repo_patch, repo_replace, repo_write
@@ -47,7 +50,7 @@ mcp = FastMCP(
 @mcp.custom_route("/healthz", methods=["GET"])
 async def healthz(_request: Request) -> JSONResponse:
     """Endpoint kiểm tra trạng thái sống nội bộ (không yêu cầu token)."""
-    return JSONResponse({"status": "ok", "version": VERSION, "tools": 12})
+    return JSONResponse({"status": "ok", "version": VERSION, "tools": 18})
 
 
 for _fn, _ann in (
@@ -63,6 +66,12 @@ for _fn, _ann in (
     (repo_delete, _WRITE_ANN),
     (repo_commit, _WRITE_ANN),
     (repo_push, _WRITE_ANN),
+    (repo_move, _WRITE_ANN),
+    (repo_restore, _WRITE_ANN),
+    (repo_read_many, _READ_ANN),
+    (repo_write_many, _WRITE_ANN),
+    (repo_read_binary, _READ_ANN),
+    (repo_write_binary, _WRITE_ANN),
 ):
     mcp.tool(annotations=_ann)(_fn)
 
@@ -107,4 +116,10 @@ __all__ = [
     "repo_delete",
     "repo_commit",
     "repo_push",
+    "repo_move",
+    "repo_restore",
+    "repo_read_many",
+    "repo_write_many",
+    "repo_read_binary",
+    "repo_write_binary",
 ]

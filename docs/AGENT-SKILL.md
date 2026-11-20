@@ -101,6 +101,12 @@ Lưu lại giá trị `"sha256"` trả về. CẤM đoán mò hash hoặc nội 
 - `repo_commit(message, repo?, paths?, exclude?)`: stage toàn bộ thay đổi (tự loại trừ deny list + các path trong `exclude`, ví dụ file build cũ) rồi commit; không có gì staged → `[nothing_to_commit]`; file nhạy cảm không bao giờ được commit.
 - `repo_push(repo?, remote="origin", branch?)`: đẩy branch hiện tại lên remote. Chỉ gọi push sau khi `repo_commit` thành công và đã xem `repo_diff`/`repo_status`.
 
+### Bước 3d — Di chuyển, khôi phục, theo lô & nhị phân (từ v0.5.0)
+- **Đổi tên/di chuyển:** `repo_move(path, new_path, expected_sha256?)` — đích phải chưa tồn tại; chặn di chuyển gốc profile.
+- **Khôi phục file đã xoá:** gọi `repo_restore()` để xem danh sách `logs/trash/`, rồi `repo_restore(trash_name, dest_path)` để đưa file về vị trí mong muốn.
+- **Theo lô (tránh rate limit):** `repo_read_many(paths[])` đọc tối đa 20 file/lần gọi; `repo_write_many(files[{path, content, expected_sha256?}])` ghi tối đa 20 file/lần gọi và tiền kiểm sha toàn lô trước khi ghi.
+- **File nhị phân / file lớn:** `repo_read_binary(path, offset, chunk_bytes)` đọc từng chunk base64 (≤ 45 KB/chunk) kèm sha256 toàn file; `repo_write_binary(path, data_base64, append, expected_sha256?)` ghi chunk đầu với `append=false`, các chunk sau `append=true` kèm sha của bước trước.
+
 ### Bước 4 — Chạy kiểm thử (`repo_test`) & xem diff (`repo_diff`) trước khi chốt
 ```json
 {"tool": "repo_test", "arguments": {"repo": "smart-ai-router", "paths": "tests"}}

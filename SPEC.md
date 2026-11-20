@@ -1,6 +1,6 @@
 # SPEC — Đặc Tả Kỹ Thuật & Hợp Đồng Bảo Mật (`muse-bridge`)
 
-- **Phiên bản:** 0.4.3
+- **Phiên bản:** 0.5.0
 - **Cập nhật:** 2026-11-18
 - **Giao thức:** MCP Streamable HTTP (`stateless_http=True`, `json_response=True`, protocol `2025-06-18`) trên `mcp==1.26.0` + REST/OpenAPI HTTP Bridge (`CORS` + `Private-Network-Access`)
 - **Kiến trúc:** Atomic Architecture — `server.py` (≤ 35 dòng) + 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) + 16 Atom Modules (`≤ 400` dòng/file)
@@ -44,7 +44,7 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
                          ├─ IP Lockout check (60s sau 5 lần sai liên tiếp)
                          ├─ Bearer constant-time check (hmac.compare_digest)
                          ├─ Rate limit check (60 req/phút/token)
-                         └─ FastMCP Tool Router (12 tools) ──► PathSandbox (fail-closed) ──► Audit JSONL (logs/calls.jsonl)
+                         └─ FastMCP Tool Router (18 tools) ──► PathSandbox (fail-closed) ──► Audit JSONL (logs/calls.jsonl)
 ```
 
 ---
@@ -58,7 +58,7 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 | `app/config.py` | `VERSION = "0.4.0"`, `BridgeSettings`, `load_dotenv_file()`, singleton `settings` | 76 / ≤ 90 | `VERSION`, `BASE_DIR`, `BridgeSettings`, `load_dotenv_file`, `settings` |
 | `app/sandbox.py` | `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, re-export `SandboxError` | 72 / ≤ 100 | `PathSandbox`, `SandboxError`, `sandbox` |
 | `app/auth.py` | `CURRENT_CLIENT_IP`, `BridgeAuthGuard`, `BridgeAuthMiddleware` (+ CORS/OPTIONS), `_attach_atoms()`, singleton `auth_guard` | 88 / ≤ 90 | `CURRENT_CLIENT_IP`, `BridgeAuthGuard`, `BridgeAuthMiddleware`, `auth_guard` |
-| `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz`, gắn 12 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, reusable lifespan, `app` | 102 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_write`, `repo_replace`, `repo_patch`, `repo_test` |
+| `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz`, gắn 18 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, reusable lifespan, `app` | 102 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_write`, `repo_replace`, `repo_patch`, `repo_test` |
 
 ### 2.2. 11 Atom Modules (Rules A2–A6)
 | Atom Module | Số dòng thực / Trần | Hàm & Hợp đồng |
@@ -76,6 +76,9 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 | `app/tool_atoms/exec_tools.py` | 139 / ≤ 220 | `repo_test` |
 | `app/tool_atoms/delete_tools.py` | 147 / ≤ 220 | `repo_delete` (move → `logs/trash/`, chặn root/profile, `recursive`, `expected_sha256`) |
 | `app/tool_atoms/git_write_tools.py` | 207 / ≤ 220 | `repo_commit`, `repo_push` (git subprocess, mode `write`, deny list khi stage, env sạch) |
+| `app/tool_atoms/move_tools.py` | 183 / ≤ 220 | `repo_move`, `repo_restore` (di chuyển trong write_roots, khôi phục từ `logs/trash/`) |
+| `app/tool_atoms/batch_tools.py` | 120 / ≤ 220 | `repo_read_many`, `repo_write_many` (≤ 20 file/lần gọi, tiền kiểm sha toàn lô) |
+| `app/tool_atoms/binary_tools.py` | 152 / ≤ 220 | `repo_read_binary`, `repo_write_binary` (chunk base64 ≤ 45 KB, sha256 toàn file) |
 | `app/admin_atoms/domain_and_funnel.py` | 202 / ≤ 260 | `detect_tailscale_info`, `update_tailscale_domain`, `control_funnel`, `rotate_bridge_token`, `execute_kill_switch` |
 | `app/admin_atoms/sandbox_and_backups.py` | 251 / ≤ 280 | `save_settings_to_disk`, `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs`, `unlock_client_ip`, `list_and_preview_backups`, `restore_backup_file` |
 | `app/admin_atoms/ui_routes.py` | 251 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` chỉ cho loopback trực tiếp, `/favicon.ico -> 204` + gọi `register_agent_kit_routes`) |
@@ -84,7 +87,7 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 
 ---
 
-## 3. Hợp Đồng 12 MCP Tools (`ToolAnnotations` chuẩn `2025-06-18`)
+## 3. Hợp Đồng 18 MCP Tools (`ToolAnnotations` chuẩn `2025-06-18`)
 
 Mọi output từ tool đều bị giới hạn dung lượng response tối đa **65,536 bytes (64 KB)**.
 
@@ -151,6 +154,14 @@ Mọi output từ tool đều bị giới hạn dung lượng response tối đa
    - Cùng điều kiện `mode="write"`; `remote`/`branch` phải khớp `^[A-Za-z0-9][A-Za-z0-9._/-]*$`, không chứa `..`/`//`, không bắt đầu bằng `-` → `invalid_remote`/`invalid_branch`. Thiếu `branch` thì lấy branch hiện tại; detached HEAD → `git_error`.
    - `git push <remote> <branch>` với timeout kẹp 10–300s; env chỉ xoá riêng `MUSE_BRIDGE_TOKEN` (giữ credential helper của git). Trả về: `{"repo", "pushed": True, "remote", "branch", "output", "duration_ms"}`.
 
+### 3.6. Nhóm Di Chuyển, Theo Lô & Nhị Phân (v0.5.0)
+13. **`repo_move(path: str, new_path: str, expected_sha256: str | None = None)`** — cả nguồn và đích resolve ở `mode="write"`; chặn di chuyển gốc profile/write_root (`move_root_forbidden`), di chuyển thư mục vào chính nó (`invalid_move`), đích đã tồn tại (`target_exists`); thư mục cha của đích được tạo nếu thiếu.
+14. **`repo_restore(trash_name: str | None = None, dest_path: str | None = None)`** — không truyền `trash_name`: trả danh sách tối đa 100 mục mới nhất trong `logs/trash/`; có `trash_name` (chỉ tên thuần, không chứa `/`): bắt buộc `dest_path` trong write_roots và chưa tồn tại, rồi di chuyển mục trở lại.
+15. **`repo_read_many(paths: list[str])`** — tối đa 20 file; gọi `repo_read` cho từng file, lỗi từng file trả riêng trong `results[].error` mà không hỏng cả lô; tổng nội dung trả về cắt ở 56.000 ký tự.
+16. **`repo_write_many(files: list[dict])`** — tối đa 20 file, tổng ≤ 400.000 ký tự; tiền kiểm toàn bộ (resolve + `expected_sha256`) trước khi ghi: một file sai là cả lô bị từ chối, không file nào bị ghi.
+17. **`repo_read_binary(path: str, offset: int = 0, chunk_bytes: int = 32768)`** — đọc chunk bytes (kẹp 1–45.000) trả `data_base64` + `sha256` toàn file (hash theo luồng 1 MB) + `next_offset`/`eof` để đọc tiếp.
+18. **`repo_write_binary(path: str, data_base64: str, append: bool = False, expected_sha256: str | None = None)`** — chunk giải mã ≤ 45.000 bytes (`chunk_too_large`), base64 sai → `invalid_base64`; `append=false` ghi nguyên tử qua file tạm + backup snapshot và bắt buộc `expected_sha256` khi ghi đè; `append=true` yêu cầu file đã tồn tại (`append_requires_existing`).
+
 ---
 
 ## 4. Quy Tắc Windows NTFS, Deny List & Mã Lỗi Chuẩn
@@ -184,6 +195,10 @@ Mọi output từ tool đều bị giới hạn dung lượng response tối đa
 | `invalid_commit_message` | `git_write_tools` | Message commit rỗng hoặc > 500 ký tự |
 | `invalid_git_path` / `invalid_remote` / `invalid_branch` | `git_write_tools` | Path/remote/branch không hợp lệ (chứa `..`, bắt đầu bằng `-`, ký tự lạ) |
 | `nothing_to_commit` | `git_write_tools` | Không có thay đổi nào được staged khi gọi `repo_commit` |
+| `move_root_forbidden` / `invalid_move` / `target_exists` | `move_tools` | Di chuyển gốc profile, di chuyển thư mục vào chính nó, hoặc đích đã tồn tại |
+| `trash_not_found` / `invalid_trash_name` / `dest_required` | `move_tools` | Mục trash không tồn tại, tên trash không hợp lệ, hoặc thiếu `dest_path` khi khôi phục |
+| `invalid_batch` | `batch_tools` | Lô rỗng, > 20 file, hoặc tổng nội dung vượt giới hạn |
+| `invalid_base64` / `chunk_too_large` / `append_requires_existing` / `invalid_offset` | `binary_tools` | Base64 sai, chunk > 45 KB, append vào file chưa có, hoặc offset vượt kích thước file |
 | `delete_root_forbidden` | `delete_tools` | Cố xoá `write_root` hoặc thư mục gốc profile |
 | `recursive_required` | `delete_tools` | Xoá thư mục mà không truyền `recursive=true` |
 | `timeout_killed` | `search_tools` / `exec_tools` | Tiến trình con quá timeout và đã bị tiêu diệt cây tiến trình |
@@ -217,7 +232,7 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 | `SAI-08` | `repo_patch` đưa thẳng diff vào `git apply` | Parse & kiểm tra mọi path + cấm mode `120000` trong `diff_validator.py` |
 | `SAI-09` | `repo_diff`/`repo_status` rò rỉ file nhạy cảm | Pathspecs loại trừ + lọc hậu kiểm output theo `deny_policy` |
 | `SAI-10` | Lách deny list qua NTFS ADS `::$DATA`, 8.3 short name, trailing dot, `.git/hooks` | Chặn `\x00`, `:` sau ổ đĩa, trailing dot/space, `Path.resolve()`, cấm ghi `.git/**` |
-| `SAI-11` | Đếm nhầm số tool (8/9 vs 10) | Khóa cứng đúng 12 tools ở `/healthz`, `app/main.py` `__all__` và `test_mcp_http_e2e.py` |
+| `SAI-11` | Đếm nhầm số tool (8/9 vs 10) | Khóa cứng đúng 18 tools ở `/healthz`, `app/main.py` `__all__` và `test_mcp_http_e2e.py` |
 | `SAI-12` | Ghi nhầm phiên bản SDK là `"MCP 2.0.0"` | Chốt đúng `mcp==1.26.0` (protocol `2025-06-18`) |
 | `SAI-13` | Dán cả dòng/nhiều dòng `.env` (hoặc copy thiếu ký tự) vào `/ui` + `/favicon.ico` + `loadAll()` song song gây tự khoá `127.0.0.1` (`429 ip_locked`) | Hỗ trợ trích dòng `MUSE_BRIDGE_TOKEN=` (cả nội dung nhiều dòng), miễn auth `GET /favicon.ico -> 204`, tuần tự `loadAll()`, chỉ nhúng `data-local-token` khi truy cập trực tiếp từ loopback `127.0.0.1`/`localhost` (tắt `ACAO: *` trên HTML `/` & `/ui`) và hiển thị nút `📋 Copy Token` |
 | `SAI-14` | `repo_patch` trên Windows từ chối unified diff có context (`patch does not apply`) và đổi `LF` sang `CRLF` khi dùng `git apply` | Chuẩn hoá `\n` cuối diff, dùng `git -c core.autocrlf=false apply --ignore-space-change --recount --whitespace=nowarn`, khôi phục kiểu xuống dòng `CRLF`/`LF` gốc trước khi tính `new_sha256` |

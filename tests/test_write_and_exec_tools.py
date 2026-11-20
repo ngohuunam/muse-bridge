@@ -15,12 +15,18 @@ from app.config import BridgeSettings
 from app.main import (
     repo_commit,
     repo_delete,
+    repo_move,
     repo_patch,
     repo_push,
     repo_read,
+    repo_read_binary,
+    repo_read_many,
     repo_replace,
+    repo_restore,
     repo_test,
     repo_write,
+    repo_write_binary,
+    repo_write_many,
 )
 from app.sandbox import PathSandbox
 
@@ -321,4 +327,106 @@ def test_repo_commit_and_push_to_local_bare(write_env: Path) -> None:
         cwd=bare, check=True, capture_output=True, text=True,
     ).stdout.strip()
     assert bare_head == res2["commit"]
+
+def test_repo_move_and_restore_trash(write_env: Path) -> None:
+    repo = write_env / "writable-repo"
+    src = repo / "old_name.txt"
+    dst = repo / "sub" / "new_name.txt"
+    w = repo_write(str(src), "move me\n")
+
+    with pytest.raises(ValueError) as exc_root:
+        repo_move(str(repo), str(repo / "elsewhere"))
+    assert "move_root_forbidden" in str(exc_root.value)
+
+    moved = repo_move(str(src), str(dst), expected_sha256=w["new_sha256"])
+    assert moved["moved"] is True and moved["kind"] == "file"
+    assert not src.exists() and dst.read_text(encoding="utf-8") == "move me\n"
+
+    blocker = repo / "blocker.txt"
+    repo_write(str(blocker), "occupied\n")
+    with pytest.raises(ValueError) as exc_exists:
+        repo_move(str(dst), str(blocker))
+    assert "target_exists" in str(exc_exists.value)
+
+    deleted = repo_delete(str(dst))
+    listing = repo_restore()
+    names = [e["trash_name"] for e in listing["entries"]]
+    assert deleted["trashed_to"].replace("\\", "/").split("/")[-1] in names
+    trash_name = [n for n in names if n.endswith("new_name.txt")][0]
+
+    restored = repo_restore(trash_name, str(src))
+    assert restored["restored"] is True
+    assert src.read_text(encoding="utf-8") == "move me\n"
+
+    with pytest.raises(ValueError) as exc_missing:
+        repo_restore("no_such_entry.txt", str(repo / "x.txt"))
+    assert "trash_not_found" in str(exc_missing.value)
+
+
+def test_repo_read_write_many(write_env: Path) -> None:
+    repo = write_env / "writable-repo"
+    f1 = repo / "batch1.txt"
+    f2 = repo / "batch2.txt"
+    res = repo_write_many([
+        {"path": str(f1), "content": "one\n"},
+        {"path": str(f2), "content": "two\n"},
+    ])
+    assert res["succeeded"] == 2 and res["failed"] == 0
+    assert f1.read_text(encoding="utf-8") == "one\n"
+
+    read = repo_read_many([str(f1), str(f2), str(repo / "missing.txt"), str(repo / "providers.json")])
+    assert read["succeeded"] == 2 and read["failed"] == 2
+    by_ok = [r["ok"] for r in read["results"]]
+    assert by_ok == [True, True, False, False]
+    assert read["results"][0]["content"] == "one\n"
+
+    f3 = repo / "batch3.txt"
+    with pytest.raises(ValueError) as exc_atomic:
+        repo_write_many([
+            {"path": str(f3), "content": "three\n"},
+            {"path": str(f1), "content": "overwrite without sha\n"},
+        ])
+    assert "sha256_mismatch" in str(exc_atomic.value)
+    assert not f3.exists()
+    assert f1.read_text(encoding="utf-8") == "one\n"
+
+
+def test_repo_binary_roundtrip_chunks(write_env: Path) -> None:
+    import base64
+    import hashlib
+
+    repo = write_env / "writable-repo"
+    target = repo / "blob.bin"
+    data = bytes(range(256)) * 300
+    first, rest = data[:45000], data[45000:]
+
+    w1 = repo_write_binary(str(target), base64.b64encode(first).decode("ascii"))
+    assert w1["created"] is True and w1["size_bytes"] == len(first)
+    w2 = repo_write_binary(
+        str(target), base64.b64encode(rest).decode("ascii"),
+        append=True, expected_sha256=w1["sha256"],
+    )
+    assert w2["size_bytes"] == len(data)
+    assert w2["sha256"] == hashlib.sha256(data).hexdigest()
+    assert target.read_bytes() == data
+
+    assembled = bytearray()
+    offset = 0
+    while True:
+        chunk = repo_read_binary(str(target), offset=offset, chunk_bytes=32768)
+        assembled.extend(base64.b64decode(chunk["data_base64"]))
+        offset = chunk["next_offset"]
+        if chunk["eof"]:
+            assert chunk["sha256"] == hashlib.sha256(data).hexdigest()
+            break
+    assert bytes(assembled) == data
+
+    with pytest.raises(ValueError) as exc_b64:
+        repo_write_binary(str(repo / "bad.bin"), "!!!not-base64!!!")
+    assert "invalid_base64" in str(exc_b64.value)
+
+    with pytest.raises(ValueError) as exc_sha:
+        repo_write_binary(str(target), base64.b64encode(b"x").decode("ascii"))
+    assert "sha256_mismatch" in str(exc_sha.value)
+
 

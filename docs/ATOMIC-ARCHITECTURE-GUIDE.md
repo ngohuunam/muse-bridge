@@ -22,7 +22,7 @@ Mọi Agent vào sau **BẮT BUỘC** đọc bảng này trước khi chạm và
 | **SAI-08** | Truyền thẳng chuỗi `diff` vào `git apply` trong `repo_patch` | Parse toàn bộ `--- a/`, `+++ b/`, `rename from/to`, chặn `new file mode 120000` trong `diff_validator.py` trước khi `git apply --check` | Kẻ gọi có thể vá `.env`, `providers.json`, `.git/hooks/*` hoặc tạo symlink trỏ ra ngoài sandbox |
 | **SAI-09** | Chạy `repo_diff` / `repo_status` không lọc deny list | Truyền pathspec `:(exclude)...` loại trừ deny list vào `git` và lọc output trước khi trả về | Làm rò rỉ nội dung `providers.json` hoặc `.env` nếu đang có thay đổi chưa commit |
 | **SAI-10** | Chỉ kiểm tra tên file bằng string trên Windows NTFS | Cấm ghi `.git/**`, cấm đọc `.git/config` & `.git/hooks/**`, chặn `\x00` và dấu `:` sau ổ đĩa (`::$DATA`), chặn trailing dot/space, chạy `Path.resolve()` khử 8.3 (`PROVID~1.JSO`) & symlink trước khi kiểm deny list | Bị lách sandbox đọc API key hoặc ghi `.git/hooks/pre-commit` dẫn tới RCE khi gọi `git`/`pytest` |
-| **SAI-11** | Đếm sai số tool trong Plan v1 (`8 tool`) | Đếm thực tế hiện tại là **12 tool** (`5 Read + 6 Write + 1 Exec`); `v0.4.2` thêm `repo_delete`, `v0.4.3` thêm `repo_commit` + `repo_push` | Gây sai lệch test `tools/list` và `/healthz` |
+| **SAI-11** | Đếm sai số tool trong Plan v1 (`8 tool`) | Đếm thực tế hiện tại là **18 tool** (`7 Read + 10 Write + 1 Exec`); `v0.4.2` thêm `repo_delete`, `v0.4.3` thêm `repo_commit` + `repo_push`, `v0.5.0` thêm `repo_move`, `repo_restore`, `repo_read_many`, `repo_write_many`, `repo_read_binary`, `repo_write_binary` | Gây sai lệch test `tools/list` và `/healthz` |
 | **SAI-12** | Bản nháp v2 ghi `ToolAnnotations` của **"MCP 2.0.0"** | Kiểm tra trên system Python lúc `2026-11-18 09:50`: phiên bản thật là **`mcp 1.26.0`**, protocol **`2025-06-18`** | Dùng nhầm số version không tồn tại trên môi trường thật; có thể dẫn tới dùng API sai phiên bản |
 
 ---
@@ -38,7 +38,7 @@ Khi thực hiện bất kỳ thao tác **thêm, sửa, xóa hoặc refactor** co
 | `d:\Code\muse-bridge\app\config.py` | `VERSION = "0.1.0"`, `BridgeSettings` đọc `config.json` & `.env` | **≤ 90 dòng** |
 | `d:\Code\muse-bridge\app\sandbox.py` | Khai báo `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, `__all__` | **≤ 100 dòng** |
 | `d:\Code\muse-bridge\app\auth.py` | Khai báo `BridgeAuthGuard`, ASGI middleware giữ nguyên `lifespan`, `_attach_atoms()`, singleton `auth_guard`, `__all__` | **≤ 90 dòng** |
-| `d:\Code\muse-bridge\app\main.py` | Khởi tạo `FastMCP`, route `/healthz`, gắn 12 tools + `ToolAnnotations`, xuất `app` & `__all__` | **≤ 140 dòng** |
+| `d:\Code\muse-bridge\app\main.py` | Khởi tạo `FastMCP`, route `/healthz`, gắn 18 tools + `ToolAnnotations`, xuất `app` & `__all__` | **≤ 140 dòng** |
 
 ### Quy tắc A2: Trần kích thước mỗi file Atom ≤ 400 dòng (lý tưởng 80–280 dòng)
 - Mỗi file trong `app/sandbox_atoms/`, `app/auth_atoms/`, `app/tool_atoms/` phải đọc trọn vẹn trong **1 lần gọi `read_file`**.

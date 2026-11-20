@@ -36,6 +36,9 @@ ATOM_MODULES = {
     "app/tool_atoms/write_tools.py",
     "app/tool_atoms/delete_tools.py",
     "app/tool_atoms/git_write_tools.py",
+    "app/tool_atoms/move_tools.py",
+    "app/tool_atoms/batch_tools.py",
+    "app/tool_atoms/binary_tools.py",
     "app/tool_atoms/exec_tools.py",
     "app/admin_atoms/domain_and_funnel.py",
     "app/admin_atoms/sandbox_and_backups.py",
@@ -57,6 +60,12 @@ REQUIRED_TOOLS = (
     "repo_delete",
     "repo_commit",
     "repo_push",
+    "repo_move",
+    "repo_restore",
+    "repo_read_many",
+    "repo_write_many",
+    "repo_read_binary",
+    "repo_write_binary",
 )
 
 

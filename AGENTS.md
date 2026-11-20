@@ -3,7 +3,7 @@
 
 # 🤖 AGENTS.md — Quy Tắc Cứng & Bản Đồ Định Tuyến Cho AI Agents (`muse-bridge`)
 
-- **Phiên bản:** 0.4.3
+- **Phiên bản:** 0.5.0
 - **Cập nhật:** 2026-11-18
 - **Tài liệu thiết kế tổng thể:** [PLAN.md](file:///d:/Code/muse-bridge/PLAN.md)
 - **Tài liệu kiến trúc chuẩn Agent-Read:** [ATOMIC-ARCHITECTURE-GUIDE.md](file:///d:/Code/muse-bridge/docs/ATOMIC-ARCHITECTURE-GUIDE.md)
@@ -93,7 +93,7 @@ Bắt buộc thực hiện tuần tự **S1 → S2 → S3 → S4 → S5** ngay k
    - `d:\Code\muse-bridge\app\config.py` (**≤ 90 dòng**): khai báo `VERSION = "0.1.0"`, `BridgeSettings` nạp từ `config.json` & `.env`.
    - `d:\Code\muse-bridge\app\sandbox.py` (**≤ 100 dòng**): khai báo `PathSandbox`, gắn method bằng `_attach_atoms()`, khởi tạo singleton `sandbox`, re-export `__all__`.
    - `d:\Code\muse-bridge\app\auth.py` (**≤ 90 dòng**): khai báo `BridgeAuthGuard` + ASGI middleware gắn trực tiếp lên `Starlette` app (bảo toàn `lifespan`), gắn method bằng `_attach_atoms()`, khởi tạo singleton `auth_guard`, re-export `__all__`.
-   - `d:\Code\muse-bridge\app\main.py` (**≤ 140 dòng**): khởi tạo `FastMCP("muse-bridge", ...)`, giữ tĩnh route `GET /healthz`, đăng ký 12 tools từ `app/tool_atoms/` kèm `ToolAnnotations`, xuất `app = mcp.streamable_http_app()`, và re-export cả 12 hàm tool trong `__all__`.
+   - `d:\Code\muse-bridge\app\main.py` (**≤ 140 dòng**): khởi tạo `FastMCP("muse-bridge", ...)`, giữ tĩnh route `GET /healthz`, đăng ký 18 tools từ `app/tool_atoms/` kèm `ToolAnnotations`, xuất `app = mcp.streamable_http_app()`, và re-export cả 18 hàm tool trong `__all__`.
 2. **A2 — Trần kích thước mỗi file Atom ≤ 400 dòng (lý tưởng 80–280 dòng):**
    - Mọi file trong `app/sandbox_atoms/`, `app/auth_atoms/`, `app/tool_atoms/` phải đọc trọn vẹn trong **1 lần gọi `read_file`**. Vượt 400 dòng → **bắt buộc tách đôi thành 2 file Atom**.
 3. **A3 — Bound Method Assignment (`cls.m = atom_mod.m`), CẤM bọc Wrapper 2 dòng:**
@@ -107,7 +107,7 @@ Bắt buộc thực hiện tuần tự **S1 → S2 → S3 → S4 → S5** ngay k
 
 ---
 
-## 2. BẢN ĐỒ ĐỊNH TUYẾN NHANH CHO AGENT (18 ATOM MODULES)
+## 2. BẢN ĐỒ ĐỊNH TUYẾN NHANH CHO AGENT (21 ATOM MODULES)
 
 > **Quy tắc tra cứu:** Muốn sửa gì ➔ Mở đúng Atom + Test + Doc trong bảng dưới đây. Không đọc lan man.
 
@@ -126,6 +126,9 @@ Bắt buộc thực hiện tuần tự **S1 → S2 → S3 → S4 → S5** ngay k
 | Tool `repo_test` (chỉ `tests/` của `repo`, `pytest -p no:cacheprovider`, env xoá secret, timeout `300s` + `taskkill /F /T /PID`) | `d:\Code\muse-bridge\app\tool_atoms\exec_tools.py` | 139 / ≤ 220 | `tests/test_write_and_exec_tools.py` | `SPEC.md` (Exec Contracts), `README.md`, `CHANGELOG.md` |
 | Tool `repo_delete` (**chỉ profile mode `rwd`**; `resolve_safe_path(mode="delete")`, đưa tệp/thư mục vào `logs/trash/` — phục hồi được, chặn xoá root/profile, đòi `recursive=true`, hỗ trợ `expected_sha256`) | `d:\Code\muse-bridge\app\tool_atoms\delete_tools.py` | 147 / ≤ 220 | `tests/test_write_and_exec_tools.py` | `SPEC.md` (Delete Contracts), `README.md`, `CHANGELOG.md` |
 | Tools `repo_commit` & `repo_push` (**profile `rw` trở lên**; `resolve_repo_root(mode="write")`, git subprocess không qua shell, stage kèm pathspec loại trừ deny list + `exclude`, chặn commit file nhạy cảm, remote/branch kiểm regex) | `d:\Code\muse-bridge\app\tool_atoms\git_write_tools.py` | 207 / ≤ 220 | `tests/test_write_and_exec_tools.py` | `SPEC.md` (§3.5 Git Write), `README.md`, `CHANGELOG.md` |
+| Tools `repo_move` & `repo_restore` (di chuyển trong write_roots, chặn gốc profile & đích đã tồn tại; khôi phục từ `logs/trash/`) | `d:\Code\muse-bridge\app\tool_atoms\move_tools.py` | 183 / ≤ 220 | `tests/test_write_and_exec_tools.py` | `SPEC.md` (§3.6), `README.md`, `CHANGELOG.md` |
+| Tools `repo_read_many` & `repo_write_many` (≤ 20 file/lần gọi, write tiền kiểm sha toàn lô) | `d:\Code\muse-bridge\app\tool_atoms\batch_tools.py` | 120 / ≤ 220 | `tests/test_write_and_exec_tools.py` | `SPEC.md` (§3.6), `README.md`, `CHANGELOG.md` |
+| Tools `repo_read_binary` & `repo_write_binary` (chunk base64 ≤ 45 KB, sha256 toàn file, ghi nguyên tử + append) | `d:\Code\muse-bridge\app\tool_atoms\binary_tools.py` | 152 / ≤ 220 | `tests/test_write_and_exec_tools.py` | `SPEC.md` (§3.6), `README.md`, `CHANGELOG.md` |
 | Cập nhật nóng tên miền Tailscale & `allowed_hosts`, bật/tắt Funnel `/mcp` & `/ui`, xoay token `.env`, kill switch | `d:\Code\muse-bridge\app\admin_atoms\domain_and_funnel.py` | 202 / ≤ 260 | `tests/test_admin_ui_and_api.py` | `SPEC.md` (§8 Admin API), `README.md`, `CHANGELOG.md` |
 | Cập nhật Sandbox (`config.json`), quét repo con, đọc/lọc Audit Log, mở khoá IP, xem & restore snapshot `logs/backups/` | `d:\Code\muse-bridge\app\admin_atoms\sandbox_and_backups.py` | 251 / ≤ 280 | `tests/test_admin_ui_and_api.py` | `SPEC.md` (§8 Admin API), `README.md`, `CHANGELOG.md` |
 | Giao diện HTML Web Dashboard (`/ui`, nạp từ `app/static/index.html`) & đăng ký các route `/`, `/ui`, `/favicon.ico`, `/ui/api/*`, `/api/admin/*` | `d:\Code\muse-bridge\app\admin_atoms\ui_routes.py` | 251 / ≤ 340 | `tests/test_admin_ui_and_api.py` | `SPEC.md` (§8 Admin API), `README.md`, `CHANGELOG.md` |

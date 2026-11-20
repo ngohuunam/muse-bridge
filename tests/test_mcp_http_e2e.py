@@ -45,11 +45,11 @@ def e2e_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient
         yield client, headers, repo
 
 
-def test_healthz_is_open_and_reports_twelve_tools(e2e_env: tuple[TestClient, dict[str, str], Path]) -> None:
+def test_healthz_is_open_and_reports_eighteen_tools(e2e_env: tuple[TestClient, dict[str, str], Path]) -> None:
     client, _, _ = e2e_env
     res = client.get("/healthz")
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "version": VERSION, "tools": 12}
+    assert res.json() == {"status": "ok", "version": VERSION, "tools": 18}
 
 
 def test_auth_401_bruteforce_lockout_and_host_security(
@@ -113,7 +113,7 @@ def test_funnel_host_initialize_tools_list_and_call_flow(
     )
     assert list_res.status_code == 200
     tools = list_res.json()["result"]["tools"]
-    assert len(tools) == 12
+    assert len(tools) == 18
     by_name = {t["name"]: t for t in tools}
     assert by_name["repo_read"]["annotations"]["readOnlyHint"] is True
     assert by_name["repo_write"]["annotations"]["destructiveHint"] is True
@@ -121,6 +121,10 @@ def test_funnel_host_initialize_tools_list_and_call_flow(
     assert by_name["repo_delete"]["annotations"]["destructiveHint"] is True
     assert by_name["repo_commit"]["annotations"]["destructiveHint"] is True
     assert by_name["repo_push"]["annotations"]["destructiveHint"] is True
+    assert by_name["repo_read_many"]["annotations"]["readOnlyHint"] is True
+    assert by_name["repo_read_binary"]["annotations"]["readOnlyHint"] is True
+    assert by_name["repo_move"]["annotations"]["destructiveHint"] is True
+    assert by_name["repo_write_binary"]["annotations"]["destructiveHint"] is True
 
     notes = repo / "notes.txt"
     call_read = client.post(

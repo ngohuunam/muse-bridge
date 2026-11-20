@@ -2,6 +2,22 @@
 
 Mọi thay đổi quan trọng của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.5.0] - 2026-11-20
+
+### Added
+- **Tools thứ 13–18 — Di chuyển, khôi phục, theo lô & nhị phân** (3 atom mới):
+  - `repo_move` + `repo_restore` (`app/tool_atoms/move_tools.py`, 183 dòng): đổi tên/di chuyển trong write_roots (chặn gốc profile, đích phải chưa tồn tại, `expected_sha256`); `repo_restore()` liệt kê `logs/trash/`, `repo_restore(trash_name, dest_path)` khôi phục file đã xoá mềm — trước đây chỉ làm được qua Web UI.
+  - `repo_read_many` + `repo_write_many` (`app/tool_atoms/batch_tools.py`, 120 dòng): tối đa 20 file/lần gọi; read báo lỗi riêng từng file, write tiền kiểm toàn bộ `expected_sha256` trước khi ghi (một file sai = cả lô bị từ chối). Giải quyết lỗi 429 rate limit khi phải đồng bộ hàng chục file bằng các lần gọi lẻ.
+  - `repo_read_binary` + `repo_write_binary` (`app/tool_atoms/binary_tools.py`, 152 dòng): truyền file nhị phân/file lớn theo chunk base64 ≤ 45 KB, kèm `sha256` toàn file; ghi đè nguyên tử + backup, nối chunk bằng `append=true` — đọc/ghi được ảnh PNG và file vượt giới hạn 64 KB của tool text.
+  - Đăng ký MCP (read tools dùng `_READ_ANN`, write tools `_WRITE_ANN`), REST aliases (`move`/`rename`/`restore`/`undelete`/`read_many`/`write_many`/`read_binary`/`write_binary`...), OpenAPI tự sinh thêm 6 path, `/healthz` báo `tools: 18`, `mode_legend` cập nhật.
+
+### Changed
+- `app/main.py`: import + đăng ký 6 tool mới, thêm vào `__all__` (110 → 122 dòng, vẫn ≤ 140).
+- Docs đồng bộ: `README.md`, `SPEC.md` (§3.6), `docs/AGENT-SKILL.md` (Bước 3d), `AGENTS.md` + 4 file rule sync, `docs/ATOMIC-ARCHITECTURE-GUIDE.md`.
+
+### Verified
+- `pytest`: **39/39 passed** — thêm `test_repo_move_and_restore_trash`, `test_repo_read_write_many` (kèm kiểm chứng tính nguyên tử tiền kiểm của lô), `test_repo_binary_roundtrip_chunks` (roundtrip 76.800 bytes qua chunk, đối chiếu sha256); cập nhật `test_atomic_architecture` (21 atoms, 18 tools) và `test_mcp_http_e2e` (`tools: 18`).
+
 ## [0.4.3] - 2026-11-20
 
 ### Added

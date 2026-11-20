@@ -87,8 +87,8 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
             "default_profile": cfg.default_profile,
             "profiles": list(cfg.profiles),
             "mode_legend": {
-                "ro": {"label": "Chỉ đọc", "level": 0, "tools": ["repo_list", "repo_read", "repo_grep", "repo_status", "repo_diff"]},
-                "rw": {"label": "Đọc & Ghi", "level": 1, "tools": ["repo_write", "repo_replace", "repo_patch", "repo_commit", "repo_push"]},
+                "ro": {"label": "Chỉ đọc", "level": 0, "tools": ["repo_list", "repo_read", "repo_grep", "repo_status", "repo_diff", "repo_read_many", "repo_read_binary"]},
+                "rw": {"label": "Đọc & Ghi", "level": 1, "tools": ["repo_write", "repo_replace", "repo_patch", "repo_commit", "repo_push", "repo_move", "repo_restore", "repo_write_many", "repo_write_binary"]},
                 "rwd": {"label": "Đọc, Ghi & Xoá", "level": 2, "tools": ["repo_delete"]},
             },
             "rate_limit_per_minute": cfg.rate_limit_per_minute,
