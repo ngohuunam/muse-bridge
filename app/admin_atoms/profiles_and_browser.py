@@ -25,6 +25,16 @@ def _norm_dir(raw_path: str) -> str:
     return str(Path(raw_path).resolve(strict=False)).replace("\\", "/")
 
 
+def _norm_mode(raw: Any) -> str:
+    """Chuẩn hoá mode profile về 'ro' | 'rw' | 'rwd' (đọc / đọc+ghi / đọc+ghi+xoá)."""
+    text = str(raw or "rw").strip().lower()
+    if text in ("rwd", "rw+d", "rwx", "delete", "full"):
+        return "rwd"
+    if text in ("ro", "read", "readonly", "r"):
+        return "ro"
+    return "rw"
+
+
 def ensure_default_profiles(cfg: BridgeSettings) -> list[dict[str, Any]]:
     """Đảm bảo danh sách profiles được khởi tạo sạch từ cấu hình hiện tại."""
     cleaned: list[dict[str, Any]] = []
@@ -54,7 +64,7 @@ def ensure_default_profiles(cfg: BridgeSettings) -> list[dict[str, Any]]:
             if pid in seen_ids:
                 continue
             seen_ids.add(pid)
-            mode = "ro" if str(item.get("mode", "rw")).lower() == "ro" else "rw"
+            mode = _norm_mode(item.get("mode"))
             cleaned.append({
                 "id": pid,
                 "name": str(item.get("name") or pid).strip(),
@@ -79,6 +89,8 @@ def ensure_default_profiles(cfg: BridgeSettings) -> list[dict[str, Any]]:
 def sync_roots_from_profiles(cfg: BridgeSettings) -> None:
     """Đồng bộ read_roots, write_roots và lưu config.json khi thay đổi profiles."""
     ensure_default_profiles(cfg)
+    from app.sandbox_atoms.ntfs_and_roots import _profile_level
+
     read_norm = [_norm_dir(r) for r in cfg.read_roots]
     write_norm = [_norm_dir(w) for w in cfg.write_roots]
 
@@ -96,9 +108,9 @@ def sync_roots_from_profiles(cfg: BridgeSettings) -> None:
         if p["enabled"]:
             if not _is_under_any(p_path, read_norm):
                 read_norm.append(p_path)
-            if p["mode"] == "rw" and not _is_under_any(p_path, write_norm):
+            if _profile_level(p) >= 1 and not _is_under_any(p_path, write_norm):
                 write_norm.append(p_path)
-            elif p["mode"] == "ro":
+            elif _profile_level(p) < 1:
                 write_norm = [w for w in write_norm if os.path.normcase(w) != p_ci]
         else:
             write_norm = [w for w in write_norm if os.path.normcase(w) != p_ci]
@@ -131,7 +143,7 @@ def upsert_profile(payload: dict[str, Any]) -> dict[str, Any]:
     norm_p = str(resolved).replace("\\", "/")
     pid = _slugify(str(payload.get("id") or resolved.name))
     name = str(payload.get("name") or resolved.name or pid).strip()
-    mode = "ro" if str(payload.get("mode", "rw")).lower() == "ro" else "rw"
+    mode = _norm_mode(payload.get("mode"))
     enabled = bool(payload.get("enabled", True))
     is_default = bool(payload.get("is_default", False))
     desc = str(payload.get("description") or "").strip()
@@ -181,7 +193,7 @@ def toggle_profile_state(profile_id: str, payload: dict[str, Any]) -> dict[str, 
     if "enabled" in payload:
         found["enabled"] = bool(payload["enabled"])
     if "mode" in payload:
-        found["mode"] = "ro" if str(payload["mode"]).lower() == "ro" else "rw"
+        found["mode"] = _norm_mode(payload["mode"])
     if payload.get("is_default"):
         for p in cfg.profiles:
             p["is_default"] = (p["id"] == pid)

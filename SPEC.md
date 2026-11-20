@@ -1,13 +1,33 @@
 # SPEC — Đặc Tả Kỹ Thuật & Hợp Đồng Bảo Mật (`muse-bridge`)
 
-- **Phiên bản:** 0.4.0
+- **Phiên bản:** 0.4.3
 - **Cập nhật:** 2026-11-18
 - **Giao thức:** MCP Streamable HTTP (`stateless_http=True`, `json_response=True`, protocol `2025-06-18`) trên `mcp==1.26.0` + REST/OpenAPI HTTP Bridge (`CORS` + `Private-Network-Access`)
 - **Kiến trúc:** Atomic Architecture — `server.py` (≤ 35 dòng) + 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) + 16 Atom Modules (`≤ 400` dòng/file)
 
 ---
 
-## 1. Luồng Xử Lý & Hạ Tầng Mạng
+## 11. System Tray & Windows Autostart (`MuseBridgeTray.exe` / `tray.py`, v0.4.2)
+
+- **Entrypoint:** ưu tiên **`MuseBridgeTray.exe`** (Win32/C# native, `src_tray/Program.cs`) — không cần Python, không xung đột event loop; fallback `tray.py` chạy qua `pythonw.exe tray.py` hoặc `tray.cmd` (ẩn console).
+- **Hiển thị phiên bản trên tooltip:** `DisplayName = "Muse Bridge v" + BuildInfo.Version`, trong đó `BuildInfo.Version` nằm ở `src_tray/Version.g.cs` — file **auto-generated** do `build_tray.cmd` sinh từ `VERSION` trong `app/config.py`. Nhờ vậy chỉ cần sửa `config.py` rồi build lại là tooltip đổi theo, không hard-code ở đâu nữa.
+- **Đồng bộ runtime:** `RefreshServerVersion()` gọi `GET /healthz` (timeout 800ms, regex `x.y.z`) và cập nhật tooltip khi: khởi động, mỗi 60 giây (`System.Windows.Forms.Timer` — chạy trên UI thread), và mỗi lần mở menu chuột phải. Nếu exe cũ hơn server thì tooltip vẫn hiển thị đúng version server đang chạy.
+- **Quy trình build:** `build_tray.cmd` → `taskkill` exe đang chạy → sinh `Version.g.cs` → `csc.exe /target:winexe` → đổi tên `.old` làm fallback → log `logs/build_tray.log`.
+- **Kiến trúc quản lý tiến trình:**
+  - `tray.py` chạy vòng lặp sự kiện Windows Win32 message loop (`pystray.Icon.run()`).
+  - `server.py` được quản lý độc lập trong tiến trình con bằng `subprocess.Popen([python_exe, "server.py"], creationflags=CREATE_NO_WINDOW)` kèm I/O redirection sang `logs/bridge.log`, tránh xung đột event loop giữa `asyncio/uvicorn` và Win32 dispatcher.
+- **Menu tương tác:**
+  - `🌐 Mở Web UI` (`default=True`): click đúp chuột trái vào icon khay hệ thống sẽ tự khởi chạy server (nếu chưa chạy) và mở trình duyệt tới `http://127.0.0.1:8931/ui`.
+  - `▶ Start Server` / `⏹ Stop Server`: bật/tắt server ngầm.
+  - `📋 Xem Log`: mở file nhật ký `logs/bridge.log`.
+  - `🔗 Funnel /mcp: ON/OFF`: bật/tắt Tailscale Funnel truy cập từ xa.
+  - `🚀 Khởi động cùng Windows`: tích chọn bật/tắt tự động khởi động cùng hệ thống.
+  - `🛑 Kill Switch`: ngắt Funnel, dừng server, xoay token `.env`.
+  - `❌ Thoát (Exit)`: dừng server và dọn dẹp icon khỏi khay.
+- **Cơ chế Autostart song song 2 tầng:**
+  1. **Startup Folder Shortcut:** `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Muse Bridge.lnk` trỏ đến `pythonw.exe "d:\Code\muse-bridge\tray.py"`, gắn icon `app/static/tray_icon.ico` và Working Directory `d:\Code\muse-bridge`.
+  2. **Registry:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\muse-bridge` = `"C:\Python314\pythonw.exe" "D:\Code\muse-bridge\tray.py"`.
+  - CLI quản lý: `python scripts/setup_autostart.py [enable|disable|status]`.
 
 ```
 Muse (Secure VM của Meta, internet)
@@ -18,13 +38,13 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
    │  (giữ nguyên path / -> http://127.0.0.1:8788)
    ▼
 127.0.0.1:8931 (uvicorn + Starlette do FastMCP.streamable_http_app() trả về)
-   ├─ GET /healthz ──► JSON {"status":"ok","version":"0.1.0","tools":9} (không cần auth)
+   ├─ GET /healthz ──► JSON {"status":"ok","version":"0.1.0","tools":10} (không cần auth)
    └─ POST /mcp    ──► BridgeAuthMiddleware (gắn trực tiếp lên app, bảo toàn lifespan)
                          ├─ Host check (TransportSecuritySettings: 127.0.0.1:*, localhost:*, [::1]:*, nhn-lenovo.tail2f8d1e.ts.net[:*])
                          ├─ IP Lockout check (60s sau 5 lần sai liên tiếp)
                          ├─ Bearer constant-time check (hmac.compare_digest)
                          ├─ Rate limit check (60 req/phút/token)
-                         └─ FastMCP Tool Router (9 tools) ──► PathSandbox (fail-closed) ──► Audit JSONL (logs/calls.jsonl)
+                         └─ FastMCP Tool Router (12 tools) ──► PathSandbox (fail-closed) ──► Audit JSONL (logs/calls.jsonl)
 ```
 
 ---
@@ -38,7 +58,7 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 | `app/config.py` | `VERSION = "0.4.0"`, `BridgeSettings`, `load_dotenv_file()`, singleton `settings` | 76 / ≤ 90 | `VERSION`, `BASE_DIR`, `BridgeSettings`, `load_dotenv_file`, `settings` |
 | `app/sandbox.py` | `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, re-export `SandboxError` | 72 / ≤ 100 | `PathSandbox`, `SandboxError`, `sandbox` |
 | `app/auth.py` | `CURRENT_CLIENT_IP`, `BridgeAuthGuard`, `BridgeAuthMiddleware` (+ CORS/OPTIONS), `_attach_atoms()`, singleton `auth_guard` | 88 / ≤ 90 | `CURRENT_CLIENT_IP`, `BridgeAuthGuard`, `BridgeAuthMiddleware`, `auth_guard` |
-| `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz`, gắn 9 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, reusable lifespan, `app` | 102 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_write`, `repo_replace`, `repo_patch`, `repo_test` |
+| `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz`, gắn 12 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, reusable lifespan, `app` | 102 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_write`, `repo_replace`, `repo_patch`, `repo_test` |
 
 ### 2.2. 11 Atom Modules (Rules A2–A6)
 | Atom Module | Số dòng thực / Trần | Hàm & Hợp đồng |
@@ -54,6 +74,8 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 | `app/tool_atoms/git_read_tools.py` | 149 / ≤ 220 | `repo_status`, `repo_diff` |
 | `app/tool_atoms/write_tools.py` | 249 / ≤ 320 | `repo_write`, `repo_replace` (`old`/`new`, `edits`, fallback `content` + backtick recovery), `repo_patch` (`-c core.autocrlf=false`, `--ignore-space-change`, `--recount`, giữ nguyên `CRLF`/`LF` gốc) |
 | `app/tool_atoms/exec_tools.py` | 139 / ≤ 220 | `repo_test` |
+| `app/tool_atoms/delete_tools.py` | 147 / ≤ 220 | `repo_delete` (move → `logs/trash/`, chặn root/profile, `recursive`, `expected_sha256`) |
+| `app/tool_atoms/git_write_tools.py` | 207 / ≤ 220 | `repo_commit`, `repo_push` (git subprocess, mode `write`, deny list khi stage, env sạch) |
 | `app/admin_atoms/domain_and_funnel.py` | 202 / ≤ 260 | `detect_tailscale_info`, `update_tailscale_domain`, `control_funnel`, `rotate_bridge_token`, `execute_kill_switch` |
 | `app/admin_atoms/sandbox_and_backups.py` | 251 / ≤ 280 | `save_settings_to_disk`, `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs`, `unlock_client_ip`, `list_and_preview_backups`, `restore_backup_file` |
 | `app/admin_atoms/ui_routes.py` | 251 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` chỉ cho loopback trực tiếp, `/favicon.ico -> 204` + gọi `register_agent_kit_routes`) |
@@ -62,7 +84,7 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 
 ---
 
-## 3. Hợp Đồng 9 MCP Tools (`ToolAnnotations` chuẩn `2025-06-18`)
+## 3. Hợp Đồng 12 MCP Tools (`ToolAnnotations` chuẩn `2025-06-18`)
 
 Mọi output từ tool đều bị giới hạn dung lượng response tối đa **65,536 bytes (64 KB)**.
 
@@ -110,6 +132,25 @@ Mọi output từ tool đều bị giới hạn dung lượng response tối đa
    - Chạy `[sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *safe_paths]`; khi quá `timeout_s` trên Windows thực hiện `taskkill /F /T /PID <pid>` và raise/trả lỗi `timeout_killed`.
    - Trả về: `{"repo": str, "exit_code": int, "passed": bool, "duration_ms": int, "output": str, "truncated": bool}`.
 
+### 3.4. Nhóm Write/Xoá (`repo_delete`)
+10. **`repo_delete(path: str, expected_sha256: str | None = None, recursive: bool = False) -> dict[str, Any]`**
+   - Resolve qua `resolve_safe_path(mode="delete", must_exist=True)`; profile phải ở cấp `rwd`; áp nguyên deny list, chặn `.git/**`.
+   - Chặn xoá chính `write_roots` hoặc thư mục gốc một `@profile` → `delete_root_forbidden`.
+   - Thư mục chỉ xoá khi `recursive=true`, nếu không trả `recursive_required`.
+   - Nếu truyền `expected_sha256` thì phải khớp SHA-256 hiện tại (`sha256_mismatch`).
+   - Không xoá vĩnh viễn: `shutil.move` sang `<logs_dir>/trash/<ts>_<name>` và xoay vòng 100 mục.
+   - Trả về: `{"path": str, "deleted": True, "kind": "file"|"dir", "trashed_to": str, "size_bytes": int, "sha256_before": str|None, "recoverable": True}`.
+
+### 3.5. Nhóm Git Write (`repo_commit`, `repo_push`) — v0.4.3
+11. **`repo_commit(message: str, repo: str = "smart-ai-router", paths: list[str] | str | None = None, exclude: list[str] | str | None = None) -> dict[str, Any]`**
+   - Resolve repo qua `resolve_repo_root(mode="write")` — profile phải `rw`/`rwd`. Message rỗng hoặc > 500 ký tự → `invalid_commit_message`.
+   - Không truyền `paths`: `git add -A -- .` kèm pathspec loại trừ deny list (`build_git_exclude_pathspecs`) + từng mục `exclude` thành `:(exclude)<path>`; truyền `paths` thì chỉ stage đúng các path đó (mỗi path được kiểm tra `..`, `.git/**`, deny list → `denied_path`/`invalid_git_path`).
+   - Sau khi stage, nếu danh sách staged rỗng → `nothing_to_commit`; nếu còn file nhạy cảm lọt staged → `git reset` riêng các file đó và trả `denied_path`.
+   - Chạy git bằng subprocess không qua shell, env đã xoá biến chứa `TOKEN`/`KEY`/`SECRET`/`PASSWORD`. Trả về: `{"repo", "committed": True, "commit": <sha đầy đủ>, "short", "message", "files", "file_count"}`.
+12. **`repo_push(repo: str = "smart-ai-router", remote: str = "origin", branch: str | None = None, timeout_s: int = 120) -> dict[str, Any]`**
+   - Cùng điều kiện `mode="write"`; `remote`/`branch` phải khớp `^[A-Za-z0-9][A-Za-z0-9._/-]*$`, không chứa `..`/`//`, không bắt đầu bằng `-` → `invalid_remote`/`invalid_branch`. Thiếu `branch` thì lấy branch hiện tại; detached HEAD → `git_error`.
+   - `git push <remote> <branch>` với timeout kẹp 10–300s; env chỉ xoá riêng `MUSE_BRIDGE_TOKEN` (giữ credential helper của git). Trả về: `{"repo", "pushed": True, "remote", "branch", "output", "duration_ms"}`.
+
 ---
 
 ## 4. Quy Tắc Windows NTFS, Deny List & Mã Lỗi Chuẩn
@@ -139,6 +180,12 @@ Mọi output từ tool đều bị giới hạn dung lượng response tối đa
 | `sha256_mismatch` | `atomic_io_and_backup` | Thiếu hoặc sai `expected_sha256` khi ghi đè/sửa file |
 | `edit_target_not_found` | `write_tools` | Chuỗi `old` trong `repo_replace` không khớp nội dung hoặc số lần kỳ vọng |
 | `invalid_test_path` | `exec_tools` | Path trong `repo_test` chứa cờ `-*` hoặc thoát khỏi thư mục `tests/` của repo |
+| `delete_not_allowed` | `ntfs_and_roots` | Profile chưa ở cấp `rwd` nhưng gọi `repo_delete` |
+| `invalid_commit_message` | `git_write_tools` | Message commit rỗng hoặc > 500 ký tự |
+| `invalid_git_path` / `invalid_remote` / `invalid_branch` | `git_write_tools` | Path/remote/branch không hợp lệ (chứa `..`, bắt đầu bằng `-`, ký tự lạ) |
+| `nothing_to_commit` | `git_write_tools` | Không có thay đổi nào được staged khi gọi `repo_commit` |
+| `delete_root_forbidden` | `delete_tools` | Cố xoá `write_root` hoặc thư mục gốc profile |
+| `recursive_required` | `delete_tools` | Xoá thư mục mà không truyền `recursive=true` |
 | `timeout_killed` | `search_tools` / `exec_tools` | Tiến trình con quá timeout và đã bị tiêu diệt cây tiến trình |
 | `profile_paused` | `ntfs_and_roots` | Profile đích đang ở trạng thái tạm dừng (`enabled=false`) trên Admin UI |
 | `auth_failed` | `auth` (HTTP 401) | Thiếu hoặc sai `Authorization: Bearer <token>` |
@@ -170,7 +217,7 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 | `SAI-08` | `repo_patch` đưa thẳng diff vào `git apply` | Parse & kiểm tra mọi path + cấm mode `120000` trong `diff_validator.py` |
 | `SAI-09` | `repo_diff`/`repo_status` rò rỉ file nhạy cảm | Pathspecs loại trừ + lọc hậu kiểm output theo `deny_policy` |
 | `SAI-10` | Lách deny list qua NTFS ADS `::$DATA`, 8.3 short name, trailing dot, `.git/hooks` | Chặn `\x00`, `:` sau ổ đĩa, trailing dot/space, `Path.resolve()`, cấm ghi `.git/**` |
-| `SAI-11` | Đếm nhầm số tool (8 vs 9) | Khóa cứng đúng 9 tools ở `/healthz`, `app/main.py` `__all__` và `test_mcp_http_e2e.py` |
+| `SAI-11` | Đếm nhầm số tool (8/9 vs 10) | Khóa cứng đúng 12 tools ở `/healthz`, `app/main.py` `__all__` và `test_mcp_http_e2e.py` |
 | `SAI-12` | Ghi nhầm phiên bản SDK là `"MCP 2.0.0"` | Chốt đúng `mcp==1.26.0` (protocol `2025-06-18`) |
 | `SAI-13` | Dán cả dòng/nhiều dòng `.env` (hoặc copy thiếu ký tự) vào `/ui` + `/favicon.ico` + `loadAll()` song song gây tự khoá `127.0.0.1` (`429 ip_locked`) | Hỗ trợ trích dòng `MUSE_BRIDGE_TOKEN=` (cả nội dung nhiều dòng), miễn auth `GET /favicon.ico -> 204`, tuần tự `loadAll()`, chỉ nhúng `data-local-token` khi truy cập trực tiếp từ loopback `127.0.0.1`/`localhost` (tắt `ACAO: *` trên HTML `/` & `/ui`) và hiển thị nút `📋 Copy Token` |
 | `SAI-14` | `repo_patch` trên Windows từ chối unified diff có context (`patch does not apply`) và đổi `LF` sang `CRLF` khi dùng `git apply` | Chuẩn hoá `\n` cuối diff, dùng `git -c core.autocrlf=false apply --ignore-space-change --recount --whitespace=nowarn`, khôi phục kiểu xuống dòng `CRLF`/`LF` gốc trước khi tính `new_sha256` |
@@ -210,13 +257,15 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 
 ## 9. Đặc Tả Multi-Profile Đích & Định Tuyến Agent (`v0.3.0`)
 
-- **Cấu hình Profile:** Danh sách `profiles` trong `config.json` với schema `{id, name, path, mode ("rw"|"ro"), enabled (bool), is_default (bool), description}` và `default_profile`.
+- **Cấu hình Profile:** Danh sách `profiles` trong `config.json` với schema `{id, name, path, mode ("ro"|"rw"|"rwd"), enabled (bool), is_default (bool), description}` và `default_profile`.
+  - **3 cấp quyền (`MODE_LEVELS`):** `ro` = 0 (đọc), `rw` = 1 (đọc + ghi), `rwd` = 2 (đọc + ghi + xoá).
+  - `_assert_profile_allows(profile, mode)` so cấp yêu cầu với cấp profile; thiếu cấp → `[outside_allowed_roots]`, riêng xoá → `[delete_not_allowed]`.
 - **Self-Discovery cho Agent:** `repo_list` và `repo_status` luôn trả kèm `default_profile` và danh sách `profiles` đang bật (`enabled=True`). `repo_list(path="@profiles")` trả trực tiếp danh sách các profile đích đang hoạt động mà không duyệt đĩa.
 - **Định tuyến linh hoạt:** `resolve_profile_or_path` hỗ trợ `@<id>/...`, `<id>:...`, `<id>/...`, đường dẫn tương đối (nối vào `default_profile`), hoặc đường dẫn tuyệt đối. `repo_status`/`repo_diff`/`repo_patch`/`repo_test` chấp nhận `repo="<id>"` hoặc `"default"`/`""`.
 - **Pause / Resume tức thì:** Khi `enabled=False`, mọi tool truy cập vào profile đó bị chặn ngay với lỗi `profile_paused`.
 - **Admin Endpoints bổ sung (`/ui/api/*` và `/api/admin/*`):**
   - `POST /ui/api/profiles`: Tạo mới hoặc cập nhật profile đích.
-  - `POST /ui/api/profiles/toggle`: Đổi `enabled` (Tạm dừng/Tiếp tục), `mode` (`rw`/`ro`), hoặc `is_default`.
+  - `POST /ui/api/profiles/toggle`: Đổi `enabled` (Tạm dừng/Tiếp tục), `mode` (`ro`/`rw`/`rwd`), hoặc `is_default`.
   - `POST /ui/api/profiles/delete`: Xoá profile đích khỏi danh sách.
   - `GET /ui/api/browse?path=...`: Duyệt ổ đĩa và thư mục trên máy phục vụ Folder Browser modal trên UI.
 

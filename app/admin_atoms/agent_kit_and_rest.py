@@ -21,6 +21,9 @@ TOOL_NAMES: tuple[str, ...] = (
     "repo_replace",
     "repo_patch",
     "repo_test",
+    "repo_delete",
+    "repo_commit",
+    "repo_push",
 )
 
 _TOOL_ALIASES: dict[str, str] = {
@@ -37,6 +40,10 @@ _TOOL_ALIASES: dict[str, str] = {
     "status": "repo_status", "git_status": "repo_status",
     "diff": "repo_diff", "git_diff": "repo_diff",
     "test": "repo_test", "pytest": "repo_test", "run_tests": "repo_test", "run_test": "repo_test",
+    "delete": "repo_delete", "delete_file": "repo_delete", "remove": "repo_delete",
+    "rm": "repo_delete", "unlink": "repo_delete", "repo_remove": "repo_delete",
+    "commit": "repo_commit", "git_commit": "repo_commit",
+    "push": "repo_push", "git_push": "repo_push",
 }
 
 _PATH_KEYS: tuple[str, ...] = ("file_path", "filepath", "file", "dir", "directory", "folder", "root", "target_path", "repo")
@@ -50,6 +57,9 @@ _PARAM_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
     "repo_status": {"repo": ("path", "project", "repository")},
     "repo_diff": {"repo": ("path", "project", "repository")},
     "repo_test": {"repo": ("path", "project", "repository")},
+    "repo_delete": {"path": _PATH_KEYS, "expected_sha256": ("sha256", "hash"), "recursive": ("force", "recurse")},
+    "repo_commit": {"repo": ("project", "repository"), "message": ("msg", "commit_message"), "exclude": ("excludes", "skip")},
+    "repo_push": {"repo": ("project", "repository"), "remote": ("upstream",), "branch": ("ref",)},
 }
 
 
@@ -81,7 +91,7 @@ def _json_type_for_annotation(annotation: Any) -> dict[str, Any]:
 
 
 def execute_rest_tool(tool_name: str, arguments: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    """Thực thi 1 trong 9 MCP tool qua REST và trả mã HTTP + payload JSON."""
+    """Thực thi 1 trong 12 MCP tool qua REST và trả mã HTTP + payload JSON."""
     import app.main as _main_mod
 
     tool_name, arguments = _normalize_tool_and_args(tool_name, arguments)
@@ -119,7 +129,7 @@ def build_openapi_spec() -> dict[str, Any]:
         "/tools": {
             "post": {
                 "operationId": "dispatchTool",
-                "summary": "Gọi bất kỳ tool nào trong 9 tools của muse-bridge",
+                "summary": "Gọi bất kỳ tool nào trong 12 tools của muse-bridge",
                 "description": f"Profiles đang bật: {profile_hint}. Default: @{cfg.default_profile}.",
                 "requestBody": {
                     "required": True,

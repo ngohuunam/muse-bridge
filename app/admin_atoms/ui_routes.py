@@ -86,6 +86,11 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
             "denied_repos": list(cfg.denied_repos),
             "default_profile": cfg.default_profile,
             "profiles": list(cfg.profiles),
+            "mode_legend": {
+                "ro": {"label": "Chỉ đọc", "level": 0, "tools": ["repo_list", "repo_read", "repo_grep", "repo_status", "repo_diff"]},
+                "rw": {"label": "Đọc & Ghi", "level": 1, "tools": ["repo_write", "repo_replace", "repo_patch", "repo_commit", "repo_push"]},
+                "rwd": {"label": "Đọc, Ghi & Xoá", "level": 2, "tools": ["repo_delete"]},
+            },
             "rate_limit_per_minute": cfg.rate_limit_per_minute,
             "max_auth_failures": cfg.max_auth_failures,
             "auth_lockout_seconds": cfg.auth_lockout_seconds,

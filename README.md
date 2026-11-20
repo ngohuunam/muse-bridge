@@ -1,10 +1,10 @@
 # `muse-bridge` — Cầu Nối Đa AI Agent (Muse AI, Gemini Web, ChatGPT, Claude) Trên Windows
 
-[![Version](https://img.shields.io/badge/Version-0.4.0-blue)](file:///d:/Code/muse-bridge/CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/Tests-33%2F33%20Passing-brightgreen)](file:///d:/Code/muse-bridge/tests/)
+[![Version](https://img.shields.io/badge/Version-0.4.3-blue)](file:///d:/Code/muse-bridge/CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/Tests-36%2F36%20Passing-brightgreen)](file:///d:/Code/muse-bridge/tests/)
 [![MCP](https://img.shields.io/badge/MCP-1.26.0%20(2025--06--18)-purple)](file:///d:/Code/muse-bridge/SPEC.md)
 
-- **Phiên bản:** 0.4.0
+- **Phiên bản:** 0.4.3
 - **Kho mã nguồn:** `d:\Code\muse-bridge`
 - **Mục đích:** Cho phép AI Agent từ xa hoặc nền web đọc, tìm regex (`ripgrep`), xem `git status`/`git diff`, sửa file nguyên tử (`expected_sha256` + backup snapshot) và chạy `pytest` an toàn trên máy Windows thông qua:
   - **Cách 1 (MCP & OpenAPI/REST):** MCP Streamable HTTP (`POST /mcp`) cho **Muse AI**, Claude Web, Antigravity, Cursor; và REST/OpenAPI `3.1.0` (`GET /ui/api/openapi.json`, `POST /ui/api/tools`) cho **ChatGPT Custom GPT Actions** & HTTP Agents.
@@ -26,12 +26,18 @@ python -c "import secrets; print('MUSE_BRIDGE_TOKEN=' + secrets.token_hex(32))"
 - Kiểm tra danh sách thư mục ban đầu trong [config.json](file:///d:/Code/muse-bridge/config.json) (hoặc thêm/sửa trực tiếp bằng Web UI sau khi bật server).
 
 ### 1.2. Bật server & lấy token
+- **Chạy với System Tray (khuyến nghị cho Windows):** chạy `d:\Code\muse-bridge\tray.cmd` ([tray.cmd](file:///d:/Code/muse-bridge/tray.cmd)) hoặc `pythonw tray.py` — icon cầu nối hiện trên khay hệ thống (nếu không thấy, bấm **mũi tên `^` ở góc phải thanh Taskbar**), tự khởi chạy server ngầm, double-click mở Web UI, menu chuột phải để Start/Stop, bật/tắt Funnel, bật autostart cùng Windows, và Kill Switch.
+- **Tự khởi động cùng Windows:** Ứng dụng đã tự động cài đặt song song vào thư mục `Startup` (`Muse Bridge.lnk`) và Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Quản lý qua CLI: `python scripts/setup_autostart.py [enable|disable|status]`.
+- **Build lại `MuseBridgeTray.exe` sau khi đổi version:** chạy `d:\Code\muse-bridge\build_tray.cmd`.
+  - Script tự đọc `VERSION` trong `app/config.py`, sinh `src_tray/Version.g.cs`, biên dịch bằng `csc.exe` có sẵn trong Windows (không cần Visual Studio) và in ra `version x.y.z` khi xong.
+  - Tooltip tray hiển thị `Muse Bridge v<version>`: lấy từ `BuildInfo.Version` (nhúng lúc build), sau đó tự cập nhật theo `GET /healthz` mỗi 60 giây và mỗi lần mở menu chuột phải.
+  - Script tự `taskkill` tray đang chạy trước khi build, đổi exe cũ thành `MuseBridgeTray.exe.old` (khôi phục nếu build lỗi), ghi log vào `logs\build_tray.log` và `pause` để đọc kết quả.
 - **Chạy trước mặt (xem log trực tiếp):** nhấn đúp hoặc chạy `d:\Code\muse-bridge\start.cmd` ([start.cmd](file:///d:/Code/muse-bridge/start.cmd)).
 - **Chạy nền độc lập (không tắt khi đóng cửa sổ chat/IDE):** chạy `d:\Code\muse-bridge\start-bg.cmd` ([start-bg.cmd](file:///d:/Code/muse-bridge/start-bg.cmd)).
 - Kiểm tra server đang sống tại cổng `8931`:
   ```powershell
   curl.exe -s http://127.0.0.1:8931/healthz
-  # Kỳ vọng: {"status":"ok","version":"0.4.0","tools":9}
+  # Kỳ vọng: {"status":"ok","version":"0.4.3","tools":12}
   ```
 - Mở [`.env`](file:///d:/Code/muse-bridge/.env) để copy giá trị `MUSE_BRIDGE_TOKEN=...` (dùng cho bước đăng nhập UI và cấu hình Agent).
 
@@ -111,7 +117,7 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://nhn-lenovo.tail2f8d1e.ts.
 
 ---
 
-## 4. Danh Sách 9 Tools Chính Thức
+## 4. Danh Sách 12 Tools Chính Thức
 
 | Nhóm | Tool | Mô tả |
 |---|---|---|
@@ -124,10 +130,23 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://nhn-lenovo.tail2f8d1e.ts.
 | Write | `repo_replace` | Sửa 1 đoạn hoặc multi-edit nguyên tử bắt buộc `expected_sha256`, trả `new_sha256` |
 | Write | `repo_patch` | Parse & xác thực unified diff (`diff_validator`), backup snapshot, `git apply` |
 | Exec | `repo_test` | Chạy `pytest -p no:cacheprovider` chỉ trong `tests/` của `repo`, env đã xoá secret |
+| Write | `repo_delete` | **Chỉ profile `rwd`.** Đưa tệp/thư mục vào `logs/trash/` (phục hồi được), chặn xoá root/profile, `recursive=true` cho thư mục |
+| Write | `repo_commit` | **Profile `rw` trở lên.** Stage thay đổi (trừ deny list + `exclude`) rồi `git commit -m`; chặn commit file nhạy cảm, `[nothing_to_commit]` khi không có gì staged |
+| Write | `repo_push` | **Profile `rw` trở lên.** `git push <remote> <branch>` (mặc định branch hiện tại), remote/branch được kiểm tra chặt, timeout tối đa 300s |
+
+### Cấp quyền Profile (`mode`)
+
+| Mode | Cấp | Tool được phép |
+|---|---|---|
+| `ro` — Chỉ đọc | 0 | `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff` |
+| `rw` — Đọc & Ghi | 1 | + `repo_write`, `repo_replace`, `repo_patch`, `repo_commit`, `repo_push` |
+| `rwd` — Đọc, Ghi & Xoá | 2 | + `repo_delete` (chuyển vào `logs/trash/`) |
+
+Cấu hình tại `/ui` → tab **Đích làm việc**, hoặc qua `POST /ui/api/profiles|toggle` với `mode` = `ro` / `rw` / `rwd`.
 
 ---
 
-## 5. Kiểm Thử (`33/33 Passing`) & Kết Quả Đo Thực Tế (`2026-11-18`)
+## 5. Kiểm Thử (`36/36 Passing`) & Kết Quả Đo Thực Tế (`2026-11-18`)
 
 ```powershell
 python d:\Code\muse-bridge\scripts\sync_repo_rules.py --check
@@ -138,7 +157,7 @@ python -m pytest -v
 | Phép đo | Kết quả quan sát |
 |---|---|
 | `python -m pytest -v` (toàn suite 7 files) | **33/33 PASSED** (`25.50s`, 0 skipped, 0 errors, đã kiểm cả `repo_replace` fallback/backtick, `SAI-14` & REST tool alias `repo_search` → `repo_grep`) |
-| `GET http://127.0.0.1:8931/healthz` | `200 OK` (`{"status":"ok","version":"0.4.0","tools":9}`) |
+| `GET http://127.0.0.1:8931/healthz` | `200 OK` (`{"status":"ok","version":"0.4.3","tools":12}`) |
 | `OPTIONS https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools` | `204 No Content` (`access-control-allow-origin: *`, `access-control-allow-private-network: true`) |
 | `GET https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json` | `200 OK` (`openapi: 3.1.0`, `10` paths công khai) |
 | `POST https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools/repo_list` (`@profiles`) | `200 OK` (`5.3 ms`, `ok: True`, `["smart-ai-router", "muse-bridge"]`) |

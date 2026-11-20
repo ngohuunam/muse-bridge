@@ -44,11 +44,27 @@ def _get_default_profile(self: Any) -> dict[str, Any] | None:
     return profiles[0] if profiles else None
 
 
+MODE_LEVELS: dict[str, int] = {"read": 0, "write": 1, "delete": 2}
+_PROFILE_MODE_LEVEL: dict[str, int] = {"ro": 0, "rw": 1, "rwd": 2}
+
+
+def _profile_level(prof: dict[str, Any]) -> int:
+    """Quy đổi mode của profile ('ro' | 'rw' | 'rwd') thành cấp quyền số."""
+    return _PROFILE_MODE_LEVEL.get(str(prof.get("mode", "rw")).lower(), 1)
+
+
 def _assert_profile_allows(prof: dict[str, Any], mode: str) -> None:
+    """Chặn nếu profile đang tạm dừng hoặc không đủ cấp quyền cho hành động."""
     if not prof.get("enabled", True):
         raise SandboxError("profile_paused", f"Target profile {prof.get('id')!r} is currently paused")
-    if mode == "write" and str(prof.get("mode", "rw")).lower() == "ro":
-        raise SandboxError("outside_allowed_roots", f"Target profile {prof.get('id')!r} is read-only")
+    need = MODE_LEVELS.get(mode, 0)
+    have = _profile_level(prof)
+    if need > have:
+        label = str(prof.get("mode", "rw")).upper()
+        raise SandboxError(
+            "delete_not_allowed" if mode == "delete" else "outside_allowed_roots",
+            f"Target profile {prof.get('id')!r} is {label}; '{mode}' operation requires a higher level",
+        )
 
 
 def list_profiles(self: Any) -> list[dict[str, Any]]:
@@ -116,8 +132,8 @@ def resolve_profile_or_path(self: Any, raw_path: str, mode: str = "read") -> str
             if _is_relative_ci(cand_resolved, p_path) and len(str(p_path)) > best_len:
                 best_prof = p
                 best_len = len(str(p_path))
-        if best_prof is not None and not best_prof.get("enabled", True):
-            raise SandboxError("profile_paused", f"Target profile {best_prof.get('id')!r} is currently paused")
+        if best_prof is not None:
+            _assert_profile_allows(best_prof, mode)
 
     return expanded
 
@@ -171,7 +187,7 @@ def check_write_root(self: Any, resolved_path: Path) -> Path:
 
 def resolve_safe_path(self: Any, raw_path: str, mode: str = "read", must_exist: bool = False) -> Path:
     """Chuẩn hóa path, giải mã profile, chống symlink escape / 8.3, kiểm tra quyền đọc/ghi."""
-    if mode not in ("read", "write"):
+    if mode not in MODE_LEVELS:
         raise SandboxError("outside_allowed_roots", f"Unsupported sandbox mode: {mode}")
     expanded = self.resolve_profile_or_path(raw_path, mode=mode)
     clean = self.validate_raw_path(expanded)
@@ -186,7 +202,7 @@ def resolve_safe_path(self: Any, raw_path: str, mode: str = "read", must_exist: 
     except OSError as exc:
         raise SandboxError("invalid_ntfs_path", f"Failed to resolve path {raw_path}: {exc}") from exc
 
-    if mode == "write":
+    if mode in ("write", "delete"):
         self.check_write_root(resolved)
         if self.is_git_write_forbidden(resolved):
             raise SandboxError("git_write_forbidden", f"Writing inside .git is forbidden: {resolved}")

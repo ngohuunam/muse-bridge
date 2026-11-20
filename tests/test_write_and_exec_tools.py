@@ -12,7 +12,16 @@ import app.auth as auth_mod
 import app.sandbox as sb_mod
 from app.auth import BridgeAuthGuard
 from app.config import BridgeSettings
-from app.main import repo_patch, repo_read, repo_replace, repo_test, repo_write
+from app.main import (
+    repo_commit,
+    repo_delete,
+    repo_patch,
+    repo_push,
+    repo_read,
+    repo_replace,
+    repo_test,
+    repo_write,
+)
 from app.sandbox import PathSandbox
 
 
@@ -225,3 +234,91 @@ def test_repo_test_strips_secrets_blocks_invalid_paths_and_kills_timeout(
     if os.name == "nt":
         assert any("taskkill" in c[0].lower() and "999999" in c for c in killed_cmds)
     assert sys.executable  # keep import clean
+
+
+def test_repo_delete_moves_to_trash_guards_root_and_sha(write_env: Path) -> None:
+    repo = write_env / "writable-repo"
+    target = repo / "trash_me.txt"
+    w = repo_write(str(target), "bye\n")
+    assert target.is_file()
+
+    with pytest.raises(ValueError) as exc_sha:
+        repo_delete(str(target), expected_sha256="0" * 64)
+    assert "sha256_mismatch" in str(exc_sha.value)
+    assert target.is_file()
+
+    deleted = repo_delete(str(target), expected_sha256=w["new_sha256"])
+    assert deleted["deleted"] is True and deleted["recoverable"] is True
+    assert not target.exists()
+    trashed = Path(deleted["trashed_to"])
+    assert trashed.is_file() and trashed.name.endswith("trash_me.txt")
+
+    # Không xoá được thư mục gốc của profile/write_root
+    with pytest.raises(ValueError) as exc_root:
+        repo_delete(str(repo))
+    assert "delete_root_forbidden" in str(exc_root.value)
+
+    # Thư mục con cần recursive=true
+    sub = repo / "subdir"
+    sub.mkdir()
+    (sub / "inner.txt").write_text("x\n", encoding="utf-8")
+    with pytest.raises(ValueError) as exc_dir:
+        repo_delete(str(sub))
+    assert "recursive_required" in str(exc_dir.value)
+    res_dir = repo_delete(str(sub), recursive=True)
+    assert res_dir["kind"] == "dir" and not sub.exists()
+
+    # Deny list vẫn chặn xoá file nhạy cảm
+    with pytest.raises(ValueError) as exc_deny:
+        repo_delete(str(repo / "providers.json"))
+    assert "denied_path" in str(exc_deny.value)
+    assert (repo / "providers.json").is_file()
+
+def test_repo_commit_and_push_to_local_bare(write_env: Path) -> None:
+    repo = write_env / "writable-repo"
+    bare = write_env / "remote.git"
+    _git(write_env, "init", "--bare", str(bare))
+    _git(repo, "remote", "add", "origin", str(bare))
+    branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=repo, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+    with pytest.raises(ValueError) as exc_empty:
+        repo_commit("   ", repo="writable-repo")
+    assert "invalid_commit_message" in str(exc_empty.value)
+
+    with pytest.raises(ValueError) as exc_none:
+        repo_commit("nothing changed", repo="writable-repo")
+    assert "nothing_to_commit" in str(exc_none.value)
+
+    with pytest.raises(ValueError) as exc_deny:
+        repo_commit("bad", repo="writable-repo", paths=["providers.json"])
+    assert "denied_path" in str(exc_deny.value)
+
+    (repo / "feature.txt").write_text("hello commit\n", encoding="utf-8")
+    res = repo_commit(
+        "feat: add feature", repo="writable-repo",
+        exclude=["MuseBridgeTray.exe.old"],
+    )
+    assert res["committed"] is True
+    assert len(res["commit"]) == 40
+    assert "feature.txt" in res["files"]
+    assert "providers.json" not in res["files"]
+
+    (repo / "second.txt").write_text("second\n", encoding="utf-8")
+    res2 = repo_commit("feat: second", repo="writable-repo", paths=["second.txt"])
+    assert res2["files"] == ["second.txt"]
+
+    with pytest.raises(ValueError) as exc_remote:
+        repo_push(repo="writable-repo", remote="-bad")
+    assert "invalid_remote" in str(exc_remote.value)
+
+    pushed = repo_push(repo="writable-repo", remote="origin", branch=branch)
+    assert pushed["pushed"] is True and pushed["branch"] == branch
+    bare_head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=bare, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    assert bare_head == res2["commit"]
+

@@ -210,3 +210,45 @@ def test_atomic_io_preserves_crlf_lf_checks_sha_and_prunes_backups(sb: PathSandb
         cur_sha = out["new_sha256"]
     backups = list((sb.settings.logs_dir / "backups").iterdir())
     assert len(backups) <= sb.settings.max_backups
+
+
+def test_profile_mode_levels_read_rw_rwd(tmp_path: Path) -> None:
+    root = tmp_path / "code"
+    repo = root / "level-repo"
+    logs_dir = tmp_path / "logs"
+    repo.mkdir(parents=True)
+    (logs_dir / "backups").mkdir(parents=True)
+    (repo / "a.txt").write_text("x\n", encoding="utf-8")
+
+    def make(mode: str) -> PathSandbox:
+        cfg = BridgeSettings(
+            read_roots=[str(root)],
+            write_roots=[str(repo)] if mode != "ro" else [],
+            logs_dir=logs_dir,
+            profiles=[{"id": "level-repo", "name": "level", "path": str(repo), "mode": mode, "enabled": True, "is_default": True}],
+            default_profile="level-repo",
+        )
+        return PathSandbox(cfg)
+
+    target = repo / "a.txt"
+
+    # RO: đọc được, ghi/xoá bị chặn
+    sb_ro = make("ro")
+    assert sb_ro.resolve_safe_path(str(target), mode="read", must_exist=True) == target.resolve()
+    for mode in ("write", "delete"):
+        with pytest.raises(SandboxError) as exc:
+            sb_ro.resolve_safe_path(str(target), mode=mode, must_exist=True)
+        assert exc.value.code in ("outside_allowed_roots", "delete_not_allowed")
+
+    # RW: đọc + ghi được, xoá bị chặn với mã riêng
+    sb_rw = make("rw")
+    assert sb_rw.resolve_safe_path(str(target), mode="read", must_exist=True) == target.resolve()
+    assert sb_rw.resolve_safe_path(str(target), mode="write", must_exist=True) == target.resolve()
+    with pytest.raises(SandboxError) as exc_del:
+        sb_rw.resolve_safe_path(str(target), mode="delete", must_exist=True)
+    assert exc_del.value.code == "delete_not_allowed"
+
+    # RWD: đủ 3 cấp
+    sb_rwd = make("rwd")
+    for mode in ("read", "write", "delete"):
+        assert sb_rwd.resolve_safe_path(str(target), mode=mode, must_exist=True) == target.resolve()

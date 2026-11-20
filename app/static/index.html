@@ -109,6 +109,10 @@
     .seg button.active-ro { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
     .seg button.active-rw { background: var(--mint); color: #fff; }
     .seg button.active-no { background: var(--rose); color: #fff; }
+    .seg button.active-rwd { background: var(--amber); color: #fff; }
+    .mode-help { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.5; }
+    .mode-help code { background: var(--surface-soft); padding: 1px 5px; border-radius: 5px; }
+    .mode-picker { display: inline-flex; gap: 4px; background: var(--surface-soft); padding: 3px; border-radius: 10px; }
     .tbl-wrap { overflow: auto; max-height: 360px; border: 1px solid var(--border); border-radius: 12px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -221,11 +225,21 @@
             <button onclick="openBrowser('pPath')">📂 Duyệt Folder</button>
           </div>
           <div class="row" style="margin-top:10px">
-            <select id="pMode" style="width:170px"><option value="rw">Đọc & Ghi (RW)</option><option value="ro">Chỉ đọc (RO)</option></select>
+            <select id="pMode" style="width:200px" title="Cấp quyền agent được phép làm trên đích này">
+              <option value="ro">👁 Chỉ đọc (RO)</option>
+              <option value="rw">✏️ Đọc &amp; Ghi (RW)</option>
+              <option value="rwd">🗑 Đọc, Ghi &amp; Xoá (RWD)</option>
+            </select>
             <div class="grow"><input id="pDesc" placeholder="Mô tả cho Agent biết đích này chứa code gì..."></div>
             <label class="row sub" style="cursor:pointer"><input type="checkbox" id="pDef" style="width:auto"> Đặt làm mặc định</label>
             <button class="pri" onclick="saveProfile()">+ Lưu Đích</button>
           </div>
+          <p class="mode-help">
+            <b>Cấp quyền:</b>
+            <code>RO</code> chỉ đọc: <code>repo_list</code>, <code>repo_read</code>, <code>repo_grep</code>, <code>repo_status</code>, <code>repo_diff</code> ·
+            <code>RW</code> thêm ghi: <code>repo_write</code>, <code>repo_replace</code>, <code>repo_patch</code> ·
+            <code>RWD</code> thêm xoá: <code>repo_delete</code> (chuyển vào <code>logs/trash/</code>, phục hồi được).
+          </p>
           <div class="prof-grid" id="profGrid"></div>
           <details open style="margin-top:16px">
             <summary>🤖 Bộ Kết Nối Đa Agent &amp; Tải SKILL.md (Gemini Web / MCP / ChatGPT OpenAPI)</summary>
@@ -413,7 +427,8 @@ function renderAgentGuide() {
   if (!STATE) return;
   const active = PROFILES.filter(p => p.enabled);
   const defId = STATE.default_profile || (active[0]?.id || 'muse-bridge');
-  const profLines = active.map(p => `- @${p.id} (${p.mode.toUpperCase()}) -> ${p.path}${p.description ? ' : ' + p.description : ''}`);
+  const modeText = m => m === 'rwd' ? 'RWD — đọc, ghi, xoá' : (m === 'rw' ? 'RW — đọc & ghi' : 'RO — chỉ đọc');
+  const profLines = active.map(p => `- @${p.id} (${modeText(p.mode)}) -> ${p.path}${p.description ? ' : ' + p.description : ''}`);
   if (AGENT_MODE === 'gemini') {
     $('agentModeHint').innerHTML = 'Cách 2 (<b>gemini.google.com / chatgpt.com / claude.ai</b> Web Chat): Nạp Extension <code>d:\\Code\\muse-bridge\\browser-bridge</code> trong <code>chrome://extensions</code> rồi bấm <b>📋 Copy SKILL.md (Live)</b> hoặc dán prompt bắt tay bên dưới để Web Agent chạy tự động.';
     $('agentGuide').value = [
@@ -464,7 +479,7 @@ function renderProfiles() {
         <div><strong>${esc(p.name)}</strong> <span class="badge">@${esc(p.id)}</span></div>
         <div class="row" style="gap:4px">
           ${p.is_default ? '<span class="badge pri">⭐ Mặc định</span>' : ''}
-          <span class="badge ${p.mode === 'rw' ? 'ok' : 'warn'}">${p.mode === 'rw' ? 'Đọc & Ghi' : 'Chỉ đọc'}</span>
+          <span class="badge ${p.mode === 'rwd' ? 'pri' : (p.mode === 'rw' ? 'ok' : 'warn')}">${p.mode === 'rwd' ? '🗑 Đọc · Ghi · Xoá' : (p.mode === 'rw' ? '✏️ Đọc & Ghi' : '👁 Chỉ đọc')}</span>
           <span class="badge ${p.enabled ? 'ok' : 'bad'}">${p.enabled ? 'Đang chạy' : 'Tạm dừng'}</span>
         </div>
       </div>
@@ -472,7 +487,9 @@ function renderProfiles() {
       ${p.description ? `<div class="sub">${esc(p.description)}</div>` : ''}
       <div class="row" style="gap:6px">
         <button class="sm ${p.enabled ? 'warn' : 'mint'}" onclick="togProf(${i},'enabled')">${p.enabled ? '⏸ Tạm dừng' : '▶ Tiếp tục'}</button>
-        <button class="sm" onclick="togProf(${i},'mode')">${p.mode === 'rw' ? 'Đổi sang RO' : 'Đổi sang RW'}</button>
+        <div class="mode-picker">
+          ${['ro','rw','rwd'].map(m => `<button class="sm ${p.mode === m ? 'pri' : ''}" title="${m === 'ro' ? 'Chỉ đọc' : m === 'rw' ? 'Đọc & Ghi' : 'Đọc, Ghi & Xoá'}" onclick="setProfMode(${i},'${m}')">${m === 'ro' ? '👁 RO' : m === 'rw' ? '✏️ RW' : '🗑 RWD'}</button>`).join('')}
+        </div>
         ${p.is_default ? '' : `<button class="sm" onclick="togProf(${i},'default')">⭐ Mặc định</button>`}
         <button class="sm" onclick="editProf(${i})">✏️</button>
         <button class="sm rose" onclick="delProf(${i})">🗑️</button>
@@ -508,6 +525,14 @@ async function togProf(i, kind) {
   if (kind === 'default') body.is_default = true;
   try { await api('/ui/api/profiles/toggle', { method: 'POST', body: JSON.stringify(body) }); toast('Đã cập nhật @' + p.id); await loadState(); }
   catch (e) { toast(e.message, true); }
+}
+async function setProfMode(i, mode) {
+  const p = PROFILES[i]; if (!p || p.mode === mode) return;
+  if (mode === 'rwd' && !confirm(`Cấp quyền XOÁ cho @${p.id}?\n\nAgent sẽ được phép gọi repo_delete trên ${p.path}.\nFile bị xoá vẫn nằm trong logs/trash/ và có thể phục hồi.`)) return;
+  try {
+    await api('/ui/api/profiles/toggle', { method: 'POST', body: JSON.stringify({ id: p.id, mode }) });
+    toast('@' + p.id + ' → ' + mode.toUpperCase()); await loadState();
+  } catch (e) { toast(e.message, true); }
 }
 async function delProf(i) {
   const p = PROFILES[i]; if (!p || !confirm(`Xoá đích @${p.id}?`)) return;

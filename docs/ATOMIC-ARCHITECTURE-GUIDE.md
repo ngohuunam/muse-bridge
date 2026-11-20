@@ -22,7 +22,7 @@ Mọi Agent vào sau **BẮT BUỘC** đọc bảng này trước khi chạm và
 | **SAI-08** | Truyền thẳng chuỗi `diff` vào `git apply` trong `repo_patch` | Parse toàn bộ `--- a/`, `+++ b/`, `rename from/to`, chặn `new file mode 120000` trong `diff_validator.py` trước khi `git apply --check` | Kẻ gọi có thể vá `.env`, `providers.json`, `.git/hooks/*` hoặc tạo symlink trỏ ra ngoài sandbox |
 | **SAI-09** | Chạy `repo_diff` / `repo_status` không lọc deny list | Truyền pathspec `:(exclude)...` loại trừ deny list vào `git` và lọc output trước khi trả về | Làm rò rỉ nội dung `providers.json` hoặc `.env` nếu đang có thay đổi chưa commit |
 | **SAI-10** | Chỉ kiểm tra tên file bằng string trên Windows NTFS | Cấm ghi `.git/**`, cấm đọc `.git/config` & `.git/hooks/**`, chặn `\x00` và dấu `:` sau ổ đĩa (`::$DATA`), chặn trailing dot/space, chạy `Path.resolve()` khử 8.3 (`PROVID~1.JSO`) & symlink trước khi kiểm deny list | Bị lách sandbox đọc API key hoặc ghi `.git/hooks/pre-commit` dẫn tới RCE khi gọi `git`/`pytest` |
-| **SAI-11** | Đếm sai số tool trong Plan v1 (`8 tool` ở §7.3/§8.1 trong khi bảng §5 có 9 tool) | Đếm thực tế là **9 tool** (`5 Read + 3 Write + 1 Exec`) | Gây sai lệch test `tools/list` và `/healthz` |
+| **SAI-11** | Đếm sai số tool trong Plan v1 (`8 tool`) | Đếm thực tế hiện tại là **12 tool** (`5 Read + 6 Write + 1 Exec`); `v0.4.2` thêm `repo_delete`, `v0.4.3` thêm `repo_commit` + `repo_push` | Gây sai lệch test `tools/list` và `/healthz` |
 | **SAI-12** | Bản nháp v2 ghi `ToolAnnotations` của **"MCP 2.0.0"** | Kiểm tra trên system Python lúc `2026-11-18 09:50`: phiên bản thật là **`mcp 1.26.0`**, protocol **`2025-06-18`** | Dùng nhầm số version không tồn tại trên môi trường thật; có thể dẫn tới dùng API sai phiên bản |
 
 ---
@@ -38,7 +38,7 @@ Khi thực hiện bất kỳ thao tác **thêm, sửa, xóa hoặc refactor** co
 | `d:\Code\muse-bridge\app\config.py` | `VERSION = "0.1.0"`, `BridgeSettings` đọc `config.json` & `.env` | **≤ 90 dòng** |
 | `d:\Code\muse-bridge\app\sandbox.py` | Khai báo `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, `__all__` | **≤ 100 dòng** |
 | `d:\Code\muse-bridge\app\auth.py` | Khai báo `BridgeAuthGuard`, ASGI middleware giữ nguyên `lifespan`, `_attach_atoms()`, singleton `auth_guard`, `__all__` | **≤ 90 dòng** |
-| `d:\Code\muse-bridge\app\main.py` | Khởi tạo `FastMCP`, route `/healthz`, gắn 9 tools + `ToolAnnotations`, xuất `app` & `__all__` | **≤ 140 dòng** |
+| `d:\Code\muse-bridge\app\main.py` | Khởi tạo `FastMCP`, route `/healthz`, gắn 12 tools + `ToolAnnotations`, xuất `app` & `__all__` | **≤ 140 dòng** |
 
 ### Quy tắc A2: Trần kích thước mỗi file Atom ≤ 400 dòng (lý tưởng 80–280 dòng)
 - Mỗi file trong `app/sandbox_atoms/`, `app/auth_atoms/`, `app/tool_atoms/` phải đọc trọn vẹn trong **1 lần gọi `read_file`**.
@@ -103,6 +103,7 @@ from app.sandbox import sandbox
 | `d:\Code\muse-bridge\app\tool_atoms\git_read_tools.py` | 149 / ≤ 220 | `repo_status`, `repo_diff` | `tests/test_read_and_search_tools.py` |
 | `d:\Code\muse-bridge\app\tool_atoms\write_tools.py` | 249 / ≤ 320 | `repo_write`, `repo_replace`, `repo_patch` | `tests/test_write_and_exec_tools.py` |
 | `d:\Code\muse-bridge\app\tool_atoms\exec_tools.py` | 139 / ≤ 220 | `repo_test` | `tests/test_write_and_exec_tools.py` |
+| `d:\Code\muse-bridge\app\tool_atoms\delete_tools.py` | 147 / ≤ 220 | `repo_delete` (move → `logs/trash/`, chặn root/profile, `recursive`, `expected_sha256`) | `tests/test_write_and_exec_tools.py` |
 
 ### 2.4. Tầng Web UI & Admin API (`d:\Code\muse-bridge\app\admin_atoms\`) — Facade: `app/main.py` (102 / ≤ 140 dòng)
 | File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các hàm chính | File Test |
@@ -169,3 +170,4 @@ python d:\Code\muse-bridge\scripts\check_atomic_arch.py --require-docs-touched
 
 1. **Git repository & Pre-commit Hook:** Đã khởi tạo Git (`main`) tại `d:\Code\muse-bridge`, cài `scripts/install_git_hooks.py` (`core.hooksPath = scripts/git-hooks` chạy `check_atomic_arch.py --strict-code --require-docs-touched`, `check_docs_sync.py`, badge `README.md` và `pytest`), và sẵn sàng commit/push.
 2. **Đã nghiệm thu đa Agent & Web Chat (đủ 4 nền tảng chính):** Meta Muse VM qua Tailscale Funnel `/mcp` PASS 9/9 tools + chặn `.env`/`providers.json`; ChatGPT Web (`chatgpt.com`) PASS `repo_list`/`repo_replace`/`repo_read`; Gemini Web (`gemini.google.com`) PASS **9 lệnh Auto-Run liên tiếp trong 61 giây** (`logs/calls.jsonl` dòng 103–111); Claude Web (`claude.com`, `v0.4.6`) PASS **Auto-Run hoàn chỉnh** gồm `repo_list`, `repo_read`, và ánh xạ `repo_search`/`query` → `repo_grep` (`logs/calls.jsonl` dòng 112–123); chỉ còn `aistudio.google.com`, `chat.deepseek.com`, `grok.com` chưa bấm thử trực tiếp trên trình duyệt.
+3. **System Tray & Windows Autostart (`v0.4.1`):** Thêm `tray.py` (entrypoint pystray + uvicorn thread), `tray.cmd`, `app/static/tray_icon.png` (64×64), `pystray>=0.19.5` & `Pillow>=12.0.0` trong `requirements.txt`. Menu tray: Start/Stop Server, Open Web UI, View Logs, Funnel ON/OFF, Auto-start with Windows (registry `HKCU\...\Run`), Kill Switch, Exit.

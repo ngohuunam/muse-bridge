@@ -2,6 +2,95 @@
 
 Mọi thay đổi quan trọng của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.4.3] - 2026-11-20
+
+### Added
+- **Tools thứ 11 & 12 — `repo_commit` + `repo_push`** (`app/tool_atoms/git_write_tools.py`, 207 dòng):
+  - `repo_commit(message, repo, paths?, exclude?)`: resolve repo ở `mode="write"` (profile `rw`/`rwd`); stage toàn bộ bằng `git add -A` kèm pathspec loại trừ deny list và `:(exclude)` cho từng mục `exclude`, hoặc chỉ stage các `paths` đã kiểm tra (`..`, `.git/**`, deny list bị chặn); staged rỗng → `[nothing_to_commit]`; file nhạy cảm lọt staged bị `git reset` riêng và trả `[denied_path]`; env của tiến trình git được xoá biến secret như `repo_test`.
+  - `repo_push(repo, remote="origin", branch?, timeout_s=120)`: remote/branch kiểm tra bằng regex chặt (`[invalid_remote]`/`[invalid_branch]`), thiếu branch thì dùng branch hiện tại, timeout kẹp 10–300s, env chỉ xoá `MUSE_BRIDGE_TOKEN` để giữ git credential helper.
+  - Đăng ký MCP với `_WRITE_ANN` (`destructiveHint=true`), REST aliases `commit`/`git_commit`/`push`/`git_push`, OpenAPI tự sinh thêm 2 path, `/healthz` báo `tools: 12`, `mode_legend` RW liệt kê thêm 2 tool.
+
+### Changed
+- `app/main.py`: import + đăng ký `repo_commit`, `repo_push`, thêm vào `__all__`.
+- Docs đồng bộ: `README.md`, `SPEC.md` (§3.5 Git Write), `docs/AGENT-SKILL.md` (Bước 3c), `AGENTS.md`.
+
+### Verified
+- `pytest`: **36/36 passed** — bổ sung `test_repo_commit_and_push_to_local_bare` (commit thật + push vào bare repo local, guard `invalid_commit_message`/`nothing_to_commit`/`denied_path`/`invalid_remote`) và cập nhật `test_atomic_architecture` (18 atoms, 12 tools), `test_mcp_http_e2e` (`tools: 12`).
+
+## [0.4.2] - 2026-11-19
+
+### Added
+- **Tool thứ 10 — `repo_delete`** (`app/tool_atoms/delete_tools.py`, 147 dòng):
+  - Xoá an toàn kiểu "trash": `shutil.move` sang `<logs_dir>/trash/<ts>_<name>`, **không xoá vĩnh viễn**, xoay vòng 100 mục mới nhất.
+  - Chặn xoá `write_root` hoặc thư mục gốc của `@profile` → `[delete_root_forbidden]`.
+  - Thư mục chỉ xoá khi `recursive=true`, nếu không trả `[recursive_required]`.
+  - Hỗ trợ optimistic lock `expected_sha256` cho file (`[sha256_mismatch]`).
+  - Áp nguyên deny list hiện có (`.env`, `providers.json`, `*.sqlite*`…) và chặn ghi `.git/**`.
+  - Đăng ký MCP với `_WRITE_ANN` (`destructiveHint=true`), thêm vào `TOOL_NAMES` + `_TOOL_ALIASES` (`delete`, `rm`, `unlink`, `remove`, `delete_file`, `repo_remove`) của REST dispatcher.
+  - `/healthz` báo `tools: 10`; OpenAPI tự sinh thêm path `/tools/repo_delete`.
+
+### Changed — Mô hình quyền 3 cấp (RO / RW / RWD)
+- Trước đây profile chỉ có `ro` | `rw`, nên `repo_delete` dùng chung quyền `write` — không thể cho phép ghi mà cấm xoá.
+- Nay `mode` nhận **3 giá trị**: `ro` (đọc), `rw` (đọc+ghi), `rwd` (đọc+ghi+xoá), ánh xạ sang 3 cấp `_assert_profile_allows(profile, "read"|"write"|"delete")`.
+- `PathSandbox.resolve_safe_path` nhận thêm `mode="delete"`; `repo_delete` gọi đúng mode này nên chỉ chạy trên profile `rwd`.
+- Mã lỗi mới `[delete_not_allowed]` khi profile chưa đủ cấp (phân biệt với `[outside_allowed_roots]`).
+- `write_roots` vẫn chỉ phụ thuộc cấp ≥ 1 (rw/rwd) → không đổi hành vi cũ; ai đang để `rw` sẽ **không** xoá được cho tới khi đổi sang `rwd`.
+
+### Changed — UI quản lý đích
+- Form thêm chọn 3 mức: 👁 Chỉ đọc / ✏️ Đọc & Ghi / 🗑 Đọc, Ghi & Xoá, kèm dòng chú thích tool nào thuộc cấp nào.
+- Mỗi thẻ profile có bộ chọn 3 nút `RO / RW / RWD` (thay nút toggle nhị phân), badge hiển thị đúng cấp.
+- Đổi sang `RWD` phải xác nhận trong hộp thoại (cảnh báo agent được phép `repo_delete`).
+- `/ui/api/state` trả thêm `mode_legend` (label, level, danh sách tool) để UI/agent tự mô tả quyền.
+
+### Fixed
+- **System Tray hiển thị sai phiên bản:** `src_tray/Program.cs` hard-code `DisplayName = "Muse Bridge v0.4.1"` — chuỗi này nằm trong binary nên restart server không đổi được.
+  - **Version nhúng lúc build:** `src_tray/Version.g.cs` (auto-generated) chứa `BuildInfo.Version`, được `build_tray.cmd` sinh ra từ `VERSION` trong `app/config.py`. `DisplayVersion = BuildInfo.Version` → exe luôn mang đúng version của source, không cần sửa tay chỗ nào.
+  - Vẫn giữ `RefreshServerVersion()` đọc `/healthz` để tooltip khớp server **đang chạy** kể cả khi exe cũ hơn server.
+  - `RefreshServerVersion()` đọc `"version"` từ `GET /healthz` (timeout 800ms, regex `x.y.z`) và gọi `ApplyDisplayName()`.
+  - Refresh tự động: lúc khởi động, mỗi 60s (`System.Windows.Forms.Timer` chạy trên UI thread), và mỗi lần mở menu chuột phải.
+  - Balloon "đang chạy" dời sang `bootTimer` 2s trên UI thread (trước đây gọi từ worker → có thể ném lỗi cross-thread và làm tray chết sớm).
+- **Tooltip không hiện số version dù đã build:** `DisplayName` vẫn khởi tạo bằng chuỗi cứng `"Muse Bridge"` nên lần set đầu tiên (`trayIcon.Text = DisplayName`) không có số. Nay khởi tạo bằng `"Muse Bridge v" + BuildInfo.Version` → có version ngay từ mili-giây đầu, trước cả khi gọi `/healthz`.
+
+- **`build_tray.cmd` viết lại** — bản cũ fail im lặng khi exe đang chạy:
+  - `taskkill /F /IM MuseBridgeTray.exe` trước khi build, chờ 2s.
+  - Đổi tên exe cũ thành `MuseBridgeTray.exe.old` (fallback khôi phục nếu build lỗi).
+  - Ghi toàn bộ output `csc.exe` vào `logs\build_tray.log` và `type` ra màn hình.
+  - `pause` ở cả nhánh thành công và thất bại → không còn cửa sổ tự đóng.
+  - Sinh `src_tray/Version.g.cs` từ `VERSION` trong `app/config.py` trước khi biên dịch, và in version đó ra khi build xong.
+
+### Changed
+- `app/main.py` (105/140 dòng) re-export `repo_delete` trong `__all__`.
+- `app/admin_atoms/agent_kit_and_rest.py` (279/320 dòng): `TOOL_NAMES` 10 tool, alias + param alias cho `repo_delete`.
+- Docs đồng bộ: `AGENTS.md` (17 atom modules, bảng định tuyến), `README.md` (bảng tool + `/healthz`), `SPEC.md` (§3 Hợp đồng 10 MCP Tools, §3.4 `repo_delete`, bảng mã lỗi).
+
+### Verified
+- `pytest`: **35/35 passed** (thêm `test_repo_delete_moves_to_trash_guards_root_and_sha`, `test_profile_mode_levels_read_rw_rwd`).
+- `test_healthz_is_open_and_reports_ten_tools`, `tools/list` = 10 tool, `repo_delete.annotations.destructiveHint = true`.
+
+---
+
+## [0.4.1] - 2026-11-18
+
+### Added
+- Triển khai **Native Windows System Tray Controller** (`MuseBridgeTray.exe` & `src_tray/Program.cs` — ứng dụng Win32/C# .NET siêu nhẹ ~23KB, biên dịch qua `csc.exe` tích hợp sẵn trong Windows):
+  - Nhúng icon chính thức [app/static/tray_icon.ico](file:///d:/Code/muse-bridge/app/static/tray_icon.ico) trực tiếp vào PE binary resources.
+  - Sử dụng trực tiếp `System.Windows.Forms.NotifyIcon` chuẩn của Windows, khắc phục triệt để lỗi `0x80004005 (E_FAIL)` khi gọi `Shell_NotifyIconW` từ Python ctypes/pystray trên Windows 11.
+  - Tự động thiết lập `IsPromoted = 1` trong Windows 11 Registry (`HKCU\Control Panel\NotifyIconSettings`) để icon tự đẩy ra thanh Taskbar ngoài (không bị ẩn sau menu `^`).
+  - Menu tray: **🌐 Mở Web UI** (click đúp hoặc chọn từ menu, tự bật server nếu chưa chạy và mở `http://127.0.0.1:8931/ui`), **▶ Start / ⏹ Stop Server**, **📋 Xem Log** (mở `logs/bridge.log`), **🔗 Funnel /mcp: ON/OFF** (bật/tắt `tailscale funnel --bg --set-path /mcp`), **🚀 Khởi động cùng Windows** (tích hợp song song Startup Shortcut & Registry), **🛑 Kill Switch** (tắt Funnel + dừng server + xoay token `.env`), **❌ Thoát (Exit)**.
+  - Cập nhật [tray.cmd](file:///d:/Code/muse-bridge/tray.cmd) để mở thẳng `MuseBridgeTray.exe`.
+  - Giữ lại [tray.py](file:///d:/Code/muse-bridge/tray.py) (pystray fallback) và script CLI [scripts/setup_autostart.py](file:///d:/Code/muse-bridge/scripts/setup_autostart.py).
+- Hỗ trợ **tự khởi động cùng Windows** song song qua 2 cơ chế:
+  1. Shortcut Windows `.lnk`: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Muse Bridge.lnk` trỏ vào `d:\Code\muse-bridge\MuseBridgeTray.exe`.
+  2. Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\muse-bridge` = `"D:\Code\muse-bridge\MuseBridgeTray.exe"`.
+
+### Fixed
+- Khắc phục triệt để lỗi không thấy icon trên Windows 11 (nguyên nhân do `pystray._win32` bị Shell từ chối `0x80004005` và tiến trình bị dính Job Object của terminal) bằng việc chuyển sang ứng dụng Win32 Native `MuseBridgeTray.exe`.
+
+### Verified
+- `python -m pytest -v`: **33/33 PASSED** (33 items, 0 skipped, 0 errors).
+- `check_atomic_arch.py` PASS (`ATOMIC_ARCHITECTURE_GUARD_OK`, 16 Atoms).
+- Kiểm chứng thực tế: `MuseBridgeTray.exe` (PID 26600) đang chạy trong Session 1, `IsPromoted = 1` trong Registry Windows 11, `/healthz` trả `{"status":"ok","version":"0.4.1","tools":9}`.
+
 ## [0.4.0] - 2026-11-18
 
 ### Added

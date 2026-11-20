@@ -91,6 +91,16 @@ Lưu lại giá trị `"sha256"` trả về. CẤM đoán mò hash hoặc nội 
 - **Vá git diff:** gọi `repo_patch` kèm `diff` unified hợp lệ và `repo: "<profile_id>"`.
 - Mỗi lệnh ghi đều trả về `new_sha256` mới nhất để sửa tiếp bước sau không cần đọc lại file.
 
+### Bước 3b — Xoá an toàn (`repo_delete`, chỉ profile `RWD`)
+- **Điều kiện tiên quyết:** profile đích phải ở mode `rwd` (Đọc, Ghi & Xoá). Ở `rw` sẽ nhận `[delete_not_allowed]`; ở `ro` là `[outside_allowed_roots]`. Chủ máy bật tại `/ui` → tab Đích làm việc → chọn 🗑 RWD.
+- `repo_delete(path, expected_sha256?, recursive?)` **không xoá vĩnh viễn**: chuyển vào `<repo>/logs/trash/<ts>_<name>`, trả `trashed_to` để phục hồi.
+- Chặn xoá `write_root`/thư mục gốc `@profile` → `[delete_root_forbidden]`; thư mục cần `recursive=true` → `[recursive_required]`.
+- Truyền `expected_sha256` khi xoá file đã đọc để tránh xoá nhầm phiên bản.
+
+### Bước 3c — Commit & Push (`repo_commit`, `repo_push`, từ v0.4.3, profile `RW` trở lên)
+- `repo_commit(message, repo?, paths?, exclude?)`: stage toàn bộ thay đổi (tự loại trừ deny list + các path trong `exclude`, ví dụ file build cũ) rồi commit; không có gì staged → `[nothing_to_commit]`; file nhạy cảm không bao giờ được commit.
+- `repo_push(repo?, remote="origin", branch?)`: đẩy branch hiện tại lên remote. Chỉ gọi push sau khi `repo_commit` thành công và đã xem `repo_diff`/`repo_status`.
+
 ### Bước 4 — Chạy kiểm thử (`repo_test`) & xem diff (`repo_diff`) trước khi chốt
 ```json
 {"tool": "repo_test", "arguments": {"repo": "smart-ai-router", "paths": "tests"}}
@@ -132,4 +142,17 @@ curl -s "https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json" | head -c 400
 ## 5. Điều Kiện Dừng & Chưa Verify
 
 - **Điều kiện dừng:** Dừng ngay và báo cho người dùng nếu gặp `[profile_paused]`, `[ip_locked]`, `[denied_path]` (trừ khi đang chủ động chạy bài test sandbox mục 0.6) hoặc `pytest` fail mà không thể sửa trong `write_roots`. Tuyệt đối không vòng qua `.git/hooks`, NTFS ADS `::$DATA`, hay cài gói mới ngoài phạm vi yêu cầu.
-- **Đã verify / Chưa verify (tính tới `2026-11-18 17:43`):** Đã nghiệm thu đủ **9/9 tools + chặn `[denied_path]`** (`.env`, `providers.json`) trực tiếp từ Meta Muse VM qua Tailscale Funnel `/mcp`, nghiệm thu **ChatGPT Web (`chatgpt.com`)** qua Extension (`repo_list`, `repo_replace`, `repo_read`), nghiệm thu **`gemini.google.com` Auto-Run** (**9 lệnh liên tiếp trong 61 giây**: `repo_list` `0.17–144.24 ms`, `repo_read` `2.92–10.05 ms`), nghiệm thu **`claude.com` Auto-Run (`v0.4.6`)** (`repo_list @profiles` `0.22 ms`, `repo_read` `4.01–15.97 ms`, `repo_search`/`query` → `repo_grep` `146.28 ms`), và pass `33/33` pytest; chỉ còn các trang phụ (`aistudio.google.com`, `chat.deepseek.com`, `grok.com`) chưa bấm thử trực tiếp trên trình duyệt.
+- **Đã verify / Chưa verify (tính tới `2026-11-19 14:00`):** Đã nghiệm thu **10/10 tools** (`repo_delete` thêm ở `v0.4.2`, verify trên production: xoá thật → `logs/trash/`, guard `sha256_mismatch`/`delete_root_forbidden`/`recursive_required`/`delete_not_allowed`/`denied_path` đều chạy đúng) và chặn `[denied_path]` (`.env`, `providers.json`) trực tiếp từ Meta Muse VM qua Tailscale Funnel `/mcp`, nghiệm thu **ChatGPT Web (`chatgpt.com`)** qua Extension (`repo_list`, `repo_replace`, `repo_read`), nghiệm thu **`gemini.google.com` Auto-Run** (**9 lệnh liên tiếp trong 61 giây**: `repo_list` `0.17–144.24 ms`, `repo_read` `2.92–10.05 ms`), nghiệm thu **`claude.com` Auto-Run (`v0.4.6`)** (`repo_list @profiles` `0.22 ms`, `repo_read` `4.01–15.97 ms`, `repo_search`/`query` → `repo_grep` `146.28 ms`), và pass `35/35` pytest; chỉ còn các trang phụ (`aistudio.google.com`, `chat.deepseek.com`, `grok.com`) chưa bấm thử trực tiếp trên trình duyệt.
+
+---
+
+## 6. System Tray & Version (Windows)
+
+- **File nguồn:** `src_tray/Program.cs` (C# WinForms, ~513 dòng) + `src_tray/Version.g.cs` (**auto-generated**, không sửa tay).
+- **Nguồn version duy nhất:** `VERSION` trong `app/config.py`. `build_tray.cmd` đọc giá trị đó và sinh `Version.g.cs` với `public const string Version = "<x.y.z>";`.
+- **Tooltip:** `DisplayName = "Muse Bridge v" + BuildInfo.Version` → có số ngay từ lần chạy đầu, không phụ thuộc server. Sau đó `RefreshServerVersion()` gọi `GET /healthz` mỗi 60s và mỗi lần mở menu chuột phải để tooltip khớp server đang chạy.
+- **Build:** chạy `build_tray.cmd` ở thư mục gốc repo. Script tự `taskkill /F /IM MuseBridgeTray.exe`, đổi exe cũ thành `MuseBridgeTray.exe.old`, biên dịch bằng `csc.exe` có sẵn trong Windows, ghi `logs/build_tray.log`, in `version x.y.z` khi xong và `pause` ở cả hai nhánh.
+- **Bẫy đã gặp (quan trọng):**
+  - `csc.exe` **không ghi đè được exe đang chạy** → luôn `taskkill` trước khi build. Nếu quên, build fail mà không rõ lý do.
+  - Cửa sổ `.cmd` **tự đóng** khi lỗi nếu thiếu `pause` → luôn kiểm tra `logs/build_tray.log` và **kích thước exe**: build thành công thì size đổi (ví dụ `23040` → `24576` bytes). Size không đổi = chưa build lại.
+  - Hard-code version ở 2 chỗ (`DisplayName = "Muse Bridge v0.4.1"`) là nguyên nhân tooltip đứng ở ver cũ. Chỉ được để version ở `config.py`.
