@@ -1,6 +1,6 @@
 # 📘 muse-bridge — Hướng Dẫn Sử Dụng Cho NGƯỜI DÙNG (Human Guide)
 
-> **Phiên bản:** `0.6.0` — cập nhật `2026-11-20`
+> **Phiên bản:** `0.6.1` — cập nhật `2026-11-21`
 > Tài liệu dành cho **người vận hành** (owner máy Windows). Hướng dẫn cho **AI Agent** xem [`AGENT-GUIDE.md`](AGENT-GUIDE.md);
 > skill live (kèm danh sách `@profiles` hiện tại) tải từ `/ui` hoặc `GET /ui/api/skill.md`.
 > Kiến trúc kỹ thuật chi tiết: [`SPEC.md`](../SPEC.md) · [`ATOMIC-ARCHITECTURE-GUIDE.md`](ATOMIC-ARCHITECTURE-GUIDE.md).
@@ -23,7 +23,7 @@ d:\Code\muse-bridge\tray.cmd
 
 # 3) Kiểm tra sống
 curl.exe -s http://127.0.0.1:8931/healthz
-#    Kỳ vọng: {"status":"ok","version":"0.6.0","tools":18}
+#    Kỳ vọng: {"status":"ok","version":"0.6.1","tools":18}
 ```
 
 Mở `http://127.0.0.1:8931/ui` → dán token `.env` để vào Web UI.
@@ -116,7 +116,7 @@ d:\Code\muse-bridge\build_tray.cmd
 ### 4.4. Kiểm tra sức khoẻ
 ```powershell
 curl.exe -s http://127.0.0.1:8931/healthz
-# {"status":"ok","version":"0.6.0","tools":18}
+# {"status":"ok","version":"0.6.1","tools":18}
 ```
 `tools` = số tool server đang phục vụ (`9` ≤ v0.4.1 · `10` v0.4.2 · `12` v0.4.3 · `18` v0.5.0+). Nếu nhỏ hơn mong đợi → server đang chạy bản cũ, restart qua tray.
 
@@ -170,10 +170,35 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://<domain>/ui`), dán `MUSE
 | **guest** | `mb_g_<32hex>` | **5 tool đọc** (`repo_list`, `repo_read`, `repo_grep`, `repo_read_many`, `repo_read_binary`), chỉ trên `allowed_profiles` bắt buộc khai báo |
 
 ### 7.2. Tạo & quản lý
-1. Tab 👥 → nhập Tên, chọn Role, danh sách profile (cách nhau dấu phẩy), hạn dùng ISO (tuỳ chọn), rate/phút (tuỳ chọn) → **+ Tạo User**.
-2. Token hiện ở cột Token (đang mask) — bấm **👁 Xem** hoặc **📋 Copy** để lấy lại **bất cứ lúc nào** (không phải "chỉ hiện 1 lần").
-3. **🔑** rotate token (token cũ chết ngay), **⏸/▶** tạm dừng/tiếp tục, **🗑** xoá.
-4. Người được cấp dán token riêng của họ vào connector agent như token admin — không cần đưa token admin của bạn.
+
+**Copy/paste từ Dashboard:** tab **Đích & Phân quyền** → **Bộ Kết Nối Đa Agent** → chọn kiểu kết nối → **Copy cấu hình / Prompt (kèm User/Profile)**. Nội dung do server dựng **trực tiếp từ `docs/AGENT-SKILL.md`** (một nguồn duy nhất, kèm trạng thái live và khối kết nối theo kiểu) — không cần tải hay gửi file MD riêng. Nút **Copy SKILL.md (Live)** vẫn là bản tham khảo đầy đủ. Sửa quy trình: chỉ sửa file skill + reload `/ui`, không sửa JS. **Sau khi cập nhật code cần restart tray** để endpoint mới sống; UI sẽ tự gợi ý dùng Copy SKILL.md (Live) nếu endpoint chưa có.
+
+**Phân biệt:** Profile là thư mục/repo cho agent làm việc; User là danh tính/token; `allowed_profiles` gán user vào các **ID profile**. Nếu nhờ agent hướng dẫn, agent dùng [AGENT-SKILL.md — Kịch bản 3](AGENT-SKILL.md#kịch-bản-3--hướng-dẫn-chính-người-sử-dụng-tạo-user--profile), không cần bạn gửi token trong chat.
+
+1. Nếu chưa có đích: admin vào tab **🎯 Đích & Phân quyền** → nhập Mã đích, Tên, chọn thư mục **đã tồn tại trên máy bridge** bằng **📂 Duyệt Folder**, chọn RO (xem) hoặc RW (sửa file) → **+ Lưu Đích**. Chỉ chọn RWD khi cần xoá bằng admin; không tự bật quyền xoá cho guest/user. ID trùng sẽ sửa đích cũ; chỉ đặt mặc định khi thực sự muốn đổi cách phân giải đường dẫn tương đối.
+2. Tab **👥 Người dùng & Token** → nhập Tên, Role, các **ID profile không có `@`** cách nhau dấu phẩy (ví dụ `demo-app,docs-review`), hạn dùng ISO tương lai có múi giờ (tuỳ chọn), rate/phút (tuỳ chọn) → **+ Tạo User**. Guest cần ≥ 1 profile; user để trống = mọi profile đã cấu hình và bật, kể cả đích thêm sau — nên nhập rõ ID để giới hạn scope.
+3. Token hiện ở cột Token (đang mask) — bấm **👁 Xem** hoặc **📋 Copy** để lấy lại **bất cứ lúc nào** (không phải "chỉ hiện 1 lần").
+4. Người được cấp tự dán token riêng vào trường credential của connector/Extension, **không vào chat với AI**, không dùng/chia sẻ token admin thay thế. Nhờ agent gọi `repo_list("@profiles")` bằng kết nối mới để kiểm đúng đích; list không chứng minh đã đọc/ghi file.
+5. **🔑** rotate token (token cũ chết ngay), **⏸/▶** tạm dừng/tiếp tục, **🗑** xoá. Không xoá/tạo lại để sửa quyền; nếu lỡ lộ token, xoay đúng token đã lộ và cập nhật connector.
+
+**Đã nói SAI → Đúng (đối chiếu code 2026-11-21):** trước đây troubleshooting bảo gia hạn ngay trên tab 👥; thực tế UI **chưa có nút sửa membership/hạn dùng/rate** của user đã tạo. Backend hỗ trợ `POST /ui/api/users` với `action="update"`, chỉ admin. Ví dụ dưới đây để **chủ máy chạy trong PowerShell cục bộ**, không cần gửi secret/response cho agent; thay `reviewer` và danh sách ID bằng dữ liệu đã chốt:
+
+```powershell
+# Nhập token admin vào prompt ẩn tại máy của bạn; không chép token vào lệnh/chat.
+$credential = Get-Credential -UserName 'owner' -Message 'Nhập token admin vào ô Password'
+$headers = @{ Authorization = 'Bearer ' + $credential.GetNetworkCredential().Password }
+$body = @{ action = 'update'; id = 'reviewer'; allowed_profiles = @('demo-app', 'docs-review') } | ConvertTo-Json
+try {
+    $result = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8931/ui/api/users' -Headers $headers -ContentType 'application/json' -Body $body
+    $result | Select-Object updated, @{Name='user_id';Expression={$_.user.id}}
+} finally {
+    Remove-Variable credential, headers, result -ErrorAction SilentlyContinue
+}
+```
+
+- `allowed_profiles` thay thế **toàn bộ** danh sách, không nối thêm. Gia hạn: thay field đó trong `$body` bằng `expires_at` với thời điểm ISO tương lai đã chốt; `null` = không hết hạn, chỉ dùng khi chủ động muốn bỏ hạn. Có thể đặt `rate_limit_per_minute`; update không đổi role/token.
+- API trả user **kèm token plaintext**, nên ví dụ chỉ in `updated`/ID; không in raw response. Không có khả năng gọi API → dừng, không tìm nút UI không tồn tại hay sửa tay `config.json`.
+- **Chưa verify:** quy trình và ví dụ PowerShell mới được đối chiếu mã UI/API ngày 2026-11-21, chưa chạy với token thật hoặc nghiệm thu bằng trình duyệt/connector.
 
 ### 7.3. Hành vi & mã lỗi họ sẽ thấy
 | Tình huống | Phản hồi |
@@ -235,7 +260,7 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://<domain>/ui`), dán `MUSE
 | `/healthz` không trả lời | Server chưa chạy / port bị chiếm. Mở tray → Start; hoặc `netstat -ano | findstr :8931` xem PID rồi kill tiến trình cũ. |
 | `HTTP 421` khi gọi qua Funnel | Host không nằm trong `allowed_hosts` → tab 🌐 cập nhật domain (✨ tự lấy), hoặc sửa `config.json`. |
 | `401 Unauthorized` | Token sai/thiếu. Dán lại đúng `MUSE_BRIDGE_TOKEN` (64 ký tự) hoặc token user tương ứng. |
-| `401 user_disabled` / `user_expired` | User bị ⏸ hoặc quá hạn → tab 👥 bật lại/gia hạn. |
+| `401 user_disabled` / `user_expired` | User bị ⏸ → tab 👥 bấm ▶; quá hạn → Admin API `action="update"` (mục 7.2), UI chưa có nút Gia hạn. |
 | `403 admin_required` | Đang dùng token guest/user cho endpoint admin → dùng token admin `.env`. |
 | `429 ip_locked` | Nhập sai token 5 lần → chờ 60s hoặc mở khoá ở tab 📜. |
 | `429 rate_limited` | Vượt rate/phút → giảm tần suất, dùng tool lô (`*_many`), hoặc tăng rate trong ⚙. |

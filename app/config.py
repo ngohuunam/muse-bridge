@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 

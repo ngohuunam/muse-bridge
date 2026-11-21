@@ -324,6 +324,97 @@ def test_multi_profile_routing_pause_resume_and_folder_browser(
     assert all(p["id"] != "custom-app" for p in r_del.json()["profiles"])
 
 
+@pytest.mark.parametrize("mode", ["gemini", "mcp", "openapi"])
+def test_prompt_endpoint_derives_from_skill_md_single_source(
+    admin_client: tuple[TestClient, dict[str, str], Path, Path], mode: str
+) -> None:
+    client, headers, tmp_path, _ = admin_client
+    extra_dir = tmp_path / "code" / "repo-alpha"
+    extra_dir.mkdir(parents=True, exist_ok=True)
+    client.post(
+        "/ui/api/profiles",
+        headers=headers,
+        json={"id": "alpha", "name": "Alpha", "path": str(extra_dir), "mode": "rw", "is_default": True},
+    )
+    r = client.get("/ui/api/prompt", params={"mode": mode}, headers=headers)
+    assert r.status_code == 200
+    content = r.json()["content"]
+    # Nguồn duy nhất: nội dung onboarding phải đến từ docs/AGENT-SKILL.md (Kịch bản 3)
+    assert "Kịch bản 3" in content
+    assert "HƯỚNG DẪN TẠO USER & PROFILE" not in content  # chuỗi hardcode JS cũ đã xoá
+    assert "Trạng Thái Live Trên Máy Hiện Tại" in content
+    assert "@alpha" in content  # profile live của fixture, lọc theo scope
+    assert "admin-test-token-123" not in content  # credential không lọt prompt
+    assert "repo_list" in content
+    if mode == "gemini":
+        assert "```bridge-call" in content
+        assert content.rstrip().endswith("```")
+        assert "CUỐI tin nhắn" in content
+    elif mode == "mcp":
+        assert "/mcp" in content and "2025-06-18" in content
+    else:
+        assert "openapi.json" in content and "/ui/api/tools" in content
+
+
+def test_prompt_endpoint_rejects_unknown_mode_and_requires_auth(
+    admin_client: tuple[TestClient, dict[str, str], Path, Path]
+) -> None:
+    client, headers, _, _ = admin_client
+    assert client.get("/ui/api/prompt").status_code == 401
+    r = client.get("/ui/api/prompt", params={"mode": "bogus"}, headers=headers)
+    assert r.status_code == 400
+    assert "invalid_prompt_mode" in r.json()["error"]
+
+
+def test_ui_prompt_filled_from_endpoint_and_not_hardcoded() -> None:
+    html = (cfg_mod.BASE_DIR / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    # Hồi quy một nguồn: text hướng dẫn không được hardcode trong JS của index.html
+    assert "HƯỚNG DẪN TẠO USER & PROFILE" not in html
+    assert "allowed_profiles là membership" not in html
+    script = r"""
+const { readFileSync } = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const html = readFileSync(0, 'utf8');
+const elements = new Map();
+const $ = id => {
+  if (!elements.has(id)) elements.set(id, { value: '', innerHTML: '', className: '' });
+  return elements.get(id);
+};
+let fetches = 0;
+const context = vm.createContext({
+  $, AGENT_MODE: 'gemini', STATE: { default_profile: 'demo-app' },
+  api: async path => {
+    fetches += 1;
+    assert.ok(path.startsWith('/ui/api/prompt?mode='), 'unexpected path: ' + path);
+    if (fetches === 1) {
+      assert.ok(path.endsWith('gemini'), 'lượt đầu phải nạp mode hiện tại');
+      return { mode: 'gemini', content: 'PROMPT_FROM_SERVER_V1' };
+    }
+    throw new Error('HTTP 500');
+  },
+});
+vm.runInContext(html.slice(html.indexOf('const PROMPT_CACHE'), html.indexOf('function renderProfiles(')), context);
+(async () => {
+  await vm.runInContext('renderAgentGuide()', context);
+  assert.equal($('agentGuide').value, 'PROMPT_FROM_SERVER_V1');
+  await vm.runInContext('renderAgentGuide()', context);
+  assert.equal(fetches, 1, 'cache phải chặn fetch lặp lại cùng mode');
+  vm.runInContext("AGENT_MODE = 'mcp'", context);
+  await vm.runInContext('renderAgentGuide()', context);
+  assert.ok($('agentGuide').value.includes('Copy SKILL.md'), 'lỗi fetch phải dẫn về Copy SKILL.md (Live)');
+  console.log('UI_PROMPT_FROM_ENDPOINT_OK');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        input=html,
+        capture_output=True, text=True, encoding="utf-8", timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "UI_PROMPT_FROM_ENDPOINT_OK" in result.stdout
+
+
 def test_universal_rest_tools_openapi_and_skill_kit(
     admin_client: tuple[TestClient, dict[str, str], Path, Path]
 ) -> None:

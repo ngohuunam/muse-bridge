@@ -1,6 +1,6 @@
 # 🤖 muse-bridge — Hướng Dẫn Đầy Đủ Cho AI AGENT (Agent Guide)
 
-> **Phiên bản:** `0.6.0` — cập nhật `2026-11-20`
+> **Phiên bản:** `0.6.1` — cập nhật `2026-11-21`
 > Đây là **bản tĩnh đầy đủ** để một agent chưa từng biết gì về máy này đọc xong là làm việc được.
 > Bản **live** (kèm danh sách `@profiles` hiện tại) tải từ `GET /ui/api/skill.md` hoặc nút **⬇ Tải SKILL.md** trên `/ui` — nếu hai bản khác nhau về profile, tin bản live.
 > Hướng dẫn cho **người vận hành**: [`HUMAN-GUIDE.md`](HUMAN-GUIDE.md). Đặc tả kỹ thuật: [`SPEC.md`](../SPEC.md).
@@ -19,7 +19,7 @@
 
 **Token bạn được cấp quyết định role** (mục 2). Không cần biết token admin của chủ máy — dùng token riêng của bạn.
 
-**Kiểm tra nhanh (không cần token):** `GET /healthz` → `{"status":"ok","version":"0.6.0","tools":18}`. `tools` = số tool server đang phục vụ; nếu nhỏ hơn 18 → server đang chạy bản cũ, báo người dùng restart.
+**Kiểm tra nhanh (không cần token):** `GET /healthz` → `{"status":"ok","version":"0.6.1","tools":18}`. `tools` = số tool server đang phục vụ; nếu nhỏ hơn 18 → server đang chạy bản cũ, báo người dùng restart.
 
 ---
 
@@ -35,6 +35,14 @@
 - Gọi `GET /ui/api/state` kèm Bearer token để biết `role` và các profile được cấp; không suy ra danh tính chỉ từ lỗi.
 - Nhận `400 [tool_denied_for_role]` → tool nằm ngoài quyền của token (guest hoặc user): **đây là bình thường, không phải lỗi kết nối**. Dừng và báo người dùng cấp token `user`/`admin` nếu cần sửa file.
 - Gọi Admin API mà nhận `403 admin_required` → bạn không phải admin. Không retry.
+
+### 2.1. Khi người dùng cần tạo User & Profile
+
+Người dùng có thể copy ngay prompt tự đủ từ `/ui` → Đích & Phân quyền → Bộ Kết Nối Đa Agent → **Copy cấu hình / Prompt (kèm User/Profile)** cho cả 3 chế độ; nội dung do server dựng trực tiếp từ `docs/AGENT-SKILL.md` qua `GET /ui/api/prompt` (một nguồn duy nhất, không hardcode JS). Không yêu cầu gửi MD hay đọc skill trong thư mục cài bridge. Bản đầy đủ dưới đây vẫn là tài liệu tham khảo.
+
+Dùng **[AGENT-SKILL.md — Mục 0, Kịch bản 3](AGENT-SKILL.md#kịch-bản-3--hướng-dẫn-chính-người-sử-dụng-tạo-user--profile)** làm nguồn quy trình/lời thoại, không cần prompt thứ hai: làm rõ profile đích hay user/token → admin tạo/chọn đích → gán ID profile cho user → người dùng tự lưu credential → kiểm `repo_list("@profiles")` bằng kết nối vừa cấp. Chỉ xác nhận role từ state nếu có HTTP capability. Không yêu cầu token trong chat, không dùng `bridge-call` để giả lập Admin API và không tự nâng quyền.
+
+**Đính chính 2026-11-21:** `/ui` vẫn có bản rút gọn cho guest/user. UI chưa có nút sửa membership/hạn dùng/rate cho user đã tạo; phần đó cần admin gọi REST `action="update"`, không chỉ người dùng bấm “Sửa/Gia hạn”. User bị pause có thể bật lại bằng ▶. Luồng mới đã đối chiếu mã nguồn, **chưa verify hội thoại/UI/connector thật**.
 
 ---
 
@@ -139,7 +147,7 @@
 | `[tool_denied_for_role]` (400) | Tool ngoài ma trận role | **Dừng** thao tác đó, báo người dùng; không retry |
 | `[profile_not_allowed]` (400) | Profile ngoài `allowed_profiles` của bạn | Chỉ dùng `@profile` thấy trong `repo_list("@profiles")` của chính bạn |
 | `403 admin_required` | Không phải role admin | Bỏ qua thao tác admin, không retry |
-| `401 invalid_expires_at` / `user_expired` / `user_disabled` | Token hết hạn / sai hạn / bị pause | **Dừng ngay**, báo người dùng gia hạn/bật lại |
+| `401 invalid_expires_at` / `user_expired` / `user_disabled` | Token hết hạn / sai hạn / bị pause | **Dừng ngay**; nhờ admin bật lại bằng ▶; gia hạn/sửa ISO cần Admin API `update`, chưa có nút trên UI (mục 2.1) |
 | `[profile_paused]` | Profile đang ⏸ trên `/ui` | Dừng với profile đó, báo người dùng; không lặp |
 | `[sha256_mismatch]` | File đổi trên đĩa sau lần đọc | `repo_read` lại → lấy sha mới → sửa lại 1 lần |
 | `[denied_path]` | File nhạy cảm / `config.json` | Không đọc file đó; dùng `repo_list("@profiles")` |
@@ -203,7 +211,7 @@ Khi bạn chat trên `gemini.google.com` / `chatgpt.com` / `claude.com`… với
 ```bash
 # 1) Sống? (không cần token)
 curl -s http://127.0.0.1:8931/healthz
-# {"status":"ok","version":"0.6.0","tools":18}
+# {"status":"ok","version":"0.6.1","tools":18}
 
 # 2) Danh sách đích (thay $TOKEN bằng token của bạn)
 curl -s -X POST "http://127.0.0.1:8931/ui/api/tools/repo_list" \

@@ -6,6 +6,8 @@
 
 ---
 
+> **Điều đã nói SAI → Đúng (UI prompt 2026-11-21):** (1) sửa `docs/AGENT-SKILL.md` chỉ cập nhật nút Copy SKILL.md (Live), không tự cập nhật prompt UI — Task 7.6 từng vá bằng hardcode JS, Task 7.7 đã bỏ hẳn: `renderAgentGuide()` fetch `GET /ui/api/prompt` do Atom `prompt_builder.py` dựng từ chính file skill; text hướng dẫn hardcode trong HTML bị test hồi quy chặn. Hai bug đã gặp khi làm: `str.format()` nuốt JSON braces (`KeyError`) → dùng `replace("{domain}", ...)`; `str.partition()` không giữ heading marker → ghép lại `_LIVE_MARKER + after`. Test renderer/copy dùng Node.js trong PATH: `python -m pytest tests/test_admin_ui_and_api.py -q -k prompt`. Full suite **73/73 (16.96s)**. Không đổi tool/auth.
+
 ## 0. Mười hai ĐIỀU ĐÃ NÓI / LÀM SAI (2026-11-18) và Số Đúng
 
 Mọi Agent vào sau **BẮT BUỘC** đọc bảng này trước khi chạm vào bất kỳ file `.py` hoặc cấu hình Funnel nào để không lặp lại đúng các lỗi đã phát hiện khi audit `PLAN.md` v1 → v3:
@@ -77,12 +79,12 @@ from app.sandbox import sandbox
 
 ---
 
-## 2. Bản Đồ Chi Tiết 4 Facades + 23 Atom Modules
+## 2. Bản Đồ Chi Tiết 4 Facades + 24 Atom Modules
 
-> **Đo 2026-11-21:** 23 atoms, 18 registered tools; ma trận guest 5/user 9/admin 18. Full suite **68/68 PASS (24.01s)**; live daemon/browser chưa được kiểm lại với bản vá mới.
+> **Đo 2026-11-21:** 24 atoms (thêm `prompt_builder.py` Task 7.7), 18 registered tools; ma trận guest 5/user 9/admin 18. Full suite **73/73 PASS (16.96s)**; live daemon/browser chưa được restart/kiểm lại với bản vá mới.
 > **Điều đã nói SAI → Đúng:** gate theo alias không chứng minh cách ly; phải authorize canonical trước I/O. Pytest/Git không phải OS sandbox, chỉ admin được gọi.
 
-### 2.1. Tầng Sandbox (`d:\Code\muse-bridge\app\sandbox_atoms\`) — Facade: `app/sandbox.py` (72 / ≤ 100 dòng)
+### 2.1. Tầng Sandbox (`d:\Code\muse-bridge\app\sandbox_atoms\`) — Facade: `app/sandbox.py` (73 / ≤ 100 dòng)
 | File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các hàm chính | File Test |
 |---|---|---|---|
 | `d:\Code\muse-bridge\app\sandbox_atoms\ntfs_and_roots.py` | 306 / ≤ 320 | `validate_raw_path`, `resolve_safe_path`, `check_read_root`, `check_write_root`, `is_denied_repo`, `resolve_repo_root`, `list_profiles`, `visible_default_profile`, `resolve_profile_or_path` | `tests/test_sandbox_atoms.py` |
@@ -90,14 +92,14 @@ from app.sandbox import sandbox
 | `d:\Code\muse-bridge\app\sandbox_atoms\diff_validator.py` | 70 / ≤ 200 | `extract_diff_paths`, `validate_unified_diff` | `tests/test_sandbox_atoms.py` |
 | `d:\Code\muse-bridge\app\sandbox_atoms\atomic_io_and_backup.py` | 133 / ≤ 250 | `compute_file_meta`, `detect_newline`, `create_backup_snapshot`, `prune_backups`, `atomic_write_text` | `tests/test_sandbox_atoms.py` |
 
-### 2.2. Tầng Auth & Audit (`d:\Code\muse-bridge\app\auth_atoms\`) — Facade: `app/auth.py` (88 / ≤ 90 dòng)
+### 2.2. Tầng Auth & Audit (`d:\Code\muse-bridge\app\auth_atoms\`) — Facade: `app/auth.py` (77 / ≤ 90 dòng)
 | File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các hàm chính | File Test |
 |---|---|---|---|
 | `d:\Code\muse-bridge\app\auth_atoms\token_and_rate.py` | 218 / ≤ 220 | `PUBLIC_PATHS`, `CORS_HEADERS`, `wrap_cors_send`, `send_cors_preflight`, `extract_client_ip`, `verify_bearer_token`, `resolve_token_identity`, `check_rate_limit`, `record_auth_failure`, `clear_auth_failures`, `is_ip_locked` | `tests/test_auth_atoms.py` |
 | `d:\Code\muse-bridge\app\auth_atoms\audit_logger.py` | 90 / ≤ 180 | `log_tool_call`, `log_auth_event` (kèm field `user` từ v0.6.0) | `tests/test_auth_atoms.py` |
 | `d:\Code\muse-bridge\app\auth_atoms\user_store.py` | 151 / ≤ 220 | `READ_TOOLS`, `ADMIN_API_PATHS`, `is_admin_api_path`, `normalize_users`, `find_user_by_token`, `assert_user_active`, `assert_tool_allowed` | `tests/test_user_atoms.py` |
 
-### 2.3. Tầng MCP Tools (`d:\Code\muse-bridge\app\tool_atoms\`) — Facade: `app/main.py` (102 / ≤ 140 dòng)
+### 2.3. Tầng MCP Tools (`d:\Code\muse-bridge\app\tool_atoms\`) — Facade: `app/main.py` (125 / ≤ 140 dòng)
 | File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các tool / hàm chính | File Test |
 |---|---|---|---|
 | `d:\Code\muse-bridge\app\tool_atoms\read_fs_tools.py` | 178 / ≤ 240 | `repo_list`, `repo_read` | `tests/test_read_and_search_tools.py` |
@@ -107,15 +109,16 @@ from app.sandbox import sandbox
 | `d:\Code\muse-bridge\app\tool_atoms\exec_tools.py` | 140 / ≤ 220 | `repo_test` | `tests/test_write_and_exec_tools.py` |
 | `d:\Code\muse-bridge\app\tool_atoms\delete_tools.py` | 148 / ≤ 220 | `repo_delete` (move → `logs/trash/`, chặn root/profile, `recursive`, `expected_sha256`) | `tests/test_write_and_exec_tools.py` |
 
-### 2.4. Tầng Web UI & Admin API (`d:\Code\muse-bridge\app\admin_atoms\`) — Facade: `app/main.py` (102 / ≤ 140 dòng)
+### 2.4. Tầng Web UI & Admin API (`d:\Code\muse-bridge\app\admin_atoms\`) — Facade: `app/main.py` (125 / ≤ 140 dòng)
 | File Atom (Đường dẫn tuyệt đối) | Thực tế / Trần | Các hàm chính | File Test |
 |---|---|---|---|
 | `d:\Code\muse-bridge\app\admin_atoms\domain_and_funnel.py` | 202 / ≤ 260 | `detect_tailscale_info`, `update_tailscale_domain`, `control_funnel`, `rotate_bridge_token`, `execute_kill_switch` | `tests/test_admin_ui_and_api.py` |
 | `d:\Code\muse-bridge\app\admin_atoms\sandbox_and_backups.py` | 253 / ≤ 280 | `save_settings_to_disk`, `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs`, `unlock_client_ip`, `list_and_preview_backups`, `restore_backup_file` | `tests/test_admin_ui_and_api.py` |
-| `d:\Code\muse-bridge\app\admin_atoms\ui_routes.py` | 303 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` loopback trực tiếp, `/favicon.ico` + `register_agent_kit_routes`) | `tests/test_admin_ui_and_api.py` |
+| `d:\Code\muse-bridge\app\admin_atoms\ui_routes.py` | 313 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` loopback trực tiếp, `/favicon.ico` + `register_agent_kit_routes`, route `/ui/api/prompt`) | `tests/test_admin_ui_and_api.py` |
 | `d:\Code\muse-bridge\app\admin_atoms\profiles_and_browser.py` | 268 / ≤ 280 | `ensure_default_profiles`, `sync_roots_from_profiles`, `upsert_profile`, `toggle_profile_state`, `delete_profile`, `browse_directories` | `tests/test_admin_ui_and_api.py` |
 | `d:\Code\muse-bridge\app\admin_atoms\agent_kit_and_rest.py` | 302 / ≤ 320 | `_normalize_tool_and_args`, `execute_rest_tool`, `build_openapi_spec`, `build_agent_skill_markdown`, `build_userscript_js`, `register_agent_kit_routes` | `tests/test_admin_ui_and_api.py` |
 | `d:\Code\muse-bridge\app\admin_atoms\users_admin.py` | 160 / ≤ 220 | `list_users`, `create_user`, `rotate_user_token`, `update_user`, `delete_user` (token plaintext trong `config.json`, chỉ role `admin`) | `tests/test_user_atoms.py` |
+| `d:\Code\muse-bridge\app\admin_atoms\prompt_builder.py` | 84 / ≤ 160 | `VALID_MODES`, `build_agent_prompt(mode)` — trích prompt một nguồn từ `docs/AGENT-SKILL.md` (intro + Mục 0–1 + live + khối kết nối theo mode) cho `GET /ui/api/prompt` | `tests/test_admin_ui_and_api.py` |
 
 ---
 
@@ -171,6 +174,7 @@ python d:\Code\muse-bridge\scripts\check_atomic_arch.py --require-docs-touched
 
 ## 5. Phần Chưa Làm / Chưa Verify
 
+0. **UI prompt User/Profile (2026-11-21):** full suite **71/71 PASS** trong **28.41s**, 0 skipped/errors; test Node cần trong PATH. Đã xem render prompt trên Dashboard localhost; clipboard chỉ kiểm mock, browser click MCP timeout nên chưa nghiệm thu mọi thao tác/chế độ hoặc hội thoại agent bên ngoài. Số dòng routing được đo lại từ source, không đổi Atom.
 1. **Git repository & Pre-commit Hook:** Đã khởi tạo Git (`main`) tại `d:\Code\muse-bridge`, cài `scripts/install_git_hooks.py` (`core.hooksPath = scripts/git-hooks` chạy `check_atomic_arch.py --strict-code --require-docs-touched`, `check_docs_sync.py`, badge `README.md` và `pytest`), và sẵn sàng commit/push.
 2. **Đã nghiệm thu đa Agent & Web Chat (đủ 4 nền tảng chính):** Meta Muse VM qua Tailscale Funnel `/mcp` PASS 9/9 tools + chặn `.env`/`providers.json`; ChatGPT Web (`chatgpt.com`) PASS `repo_list`/`repo_replace`/`repo_read`; Gemini Web (`gemini.google.com`) PASS **9 lệnh Auto-Run liên tiếp trong 61 giây** (`logs/calls.jsonl` dòng 103–111); Claude Web (`claude.com`, `v0.4.6`) PASS **Auto-Run hoàn chỉnh** gồm `repo_list`, `repo_read`, và ánh xạ `repo_search`/`query` → `repo_grep` (`logs/calls.jsonl` dòng 112–123); chỉ còn `aistudio.google.com`, `chat.deepseek.com`, `grok.com` chưa bấm thử trực tiếp trên trình duyệt.
 3. **System Tray & Windows Autostart (`v0.4.1`):** Thêm `tray.py` (entrypoint pystray + uvicorn thread), `tray.cmd`, `app/static/tray_icon.png` (64×64), `pystray>=0.19.5` & `Pillow>=12.0.0` trong `requirements.txt`. Menu tray: Start/Stop Server, Open Web UI, View Logs, Funnel ON/OFF, Auto-start with Windows (registry `HKCU\...\Run`), Kill Switch, Exit.

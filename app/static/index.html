@@ -251,10 +251,11 @@
               <button id="agBtn-mcp" onclick="setAgentMode('mcp')">🔌 MCP (Muse / Claude / Antigravity)</button>
               <button id="agBtn-openapi" onclick="setAgentMode('openapi')">⚡ OpenAPI / REST (ChatGPT Actions)</button>
             </div>
-            <p class="sub" id="agentModeHint" style="margin:8px 0">Tải hoặc copy <code>SKILL.md</code> gửi vào <b>gemini.google.com</b>, kèm Chrome Extension tại <code>d:\Code\muse-bridge\browser-bridge</code> hoặc Userscript để Chrome tự thực thi khối <code>bridge-call</code>.</p>
-            <textarea id="agentGuide" readonly style="min-height:115px"></textarea>
+            <p class="sub" id="agentModeHint" style="margin:8px 0">Prompt được dựng tự động từ <code>docs/AGENT-SKILL.md</code> (một nguồn duy nhất) kèm trạng thái live và khối kết nối theo kiểu đã chọn — đổi quy trình chỉ cần sửa file skill rồi reload, không sửa JS.</p>
+            <label class="sub" for="agentGuide">Prompt kết nối &amp; hướng dẫn tạo User/Profile cho agent</label>
+            <textarea id="agentGuide" readonly style="min-height:230px"></textarea>
             <div class="row" style="margin-top:8px">
-              <button class="sm pri" onclick="copyGuide()">📋 Copy cấu hình / Prompt</button>
+              <button type="button" class="sm pri" onclick="copyGuide()">Copy cấu hình / Prompt (kèm User/Profile)</button>
               <button class="sm mint" onclick="copySkillMd()">📋 Copy SKILL.md (Live)</button>
               <button class="sm" onclick="downloadKit('/ui/api/skill.md','SKILL.md')">⬇ Tải SKILL.md</button>
               <button class="sm" onclick="downloadKit('/ui/api/userscript.user.js','muse-bridge.user.js')">🧩 Tải Userscript</button>
@@ -420,7 +421,14 @@ async function api(path, opt = {}) {
   return data;
 }
 function copyById(id) { navigator.clipboard.writeText($(id).textContent); toast('Đã sao chép: ' + $(id).textContent); }
-function copyGuide() { navigator.clipboard.writeText($('agentGuide').value); toast('Đã sao chép hướng dẫn cho Agent'); }
+async function copyGuide() {
+  try {
+    await navigator.clipboard.writeText($('agentGuide').value);
+    toast('Đã sao chép prompt kết nối và hướng dẫn User/Profile');
+  } catch {
+    toast('Không thể copy. Hãy chọn nội dung trong ô hướng dẫn và copy thủ công.', true);
+  }
+}
 async function copySkillMd() {
   try {
     const res = await api('/ui/api/skill.md?format=json');
@@ -446,50 +454,24 @@ function setAgentMode(mode) {
   }
   renderAgentGuide();
 }
-function renderAgentGuide() {
-  if (!STATE) return;
-  const active = PROFILES.filter(p => p.enabled);
-  const defId = STATE.default_profile || (active[0]?.id || 'muse-bridge');
-  const modeText = m => m === 'rwd' ? 'RWD — đọc, ghi, xoá' : (m === 'rw' ? 'RW — đọc & ghi' : 'RO — chỉ đọc');
-  const profLines = active.map(p => `- @${p.id} (${modeText(p.mode)}) -> ${p.path}${p.description ? ' : ' + p.description : ''}`);
-  if (AGENT_MODE === 'gemini') {
-    $('agentModeHint').innerHTML = 'Cách 2 (<b>gemini.google.com / chatgpt.com / claude.ai</b> Web Chat): Nạp Extension <code>d:\\Code\\muse-bridge\\browser-bridge</code> trong <code>chrome://extensions</code> rồi bấm <b>📋 Copy SKILL.md (Live)</b> hoặc dán prompt bắt tay bên dưới để Web Agent chạy tự động.';
-    $('agentGuide').value = [
-      'Xin chào! Đây là phiên làm việc kết nối máy Windows của tôi qua Muse Bridge (Chrome Extension bridge-call).',
-      '1. Hãy đọc quy trình trong SKILL.md (đính kèm hoặc vừa dán). Nếu không gọi được HTTP trực tiếp, luôn dùng Chế độ B (`bridge-call` hoặc `[MUSE_BRIDGE_CALL]`).',
-      '2. 4 Quy tắc bắt buộc cho mọi lệnh gửi về máy:',
-      '   - Bọc khối lệnh trong code fence (```) và đặt ở CUỐI CÙNG tin nhắn (KHÔNG viết thêm chữ nào phía sau khối lệnh để Extension Auto-Run gửi kết quả ngay).',
-      '   - Mỗi lượt chỉ xuất ĐÚNG 1 khối lệnh rồi dừng chờ [MUSE_BRIDGE_RESULT].',
-      '   - Khi dùng repo_replace, chỉ lấy 1–2 dòng neo gần chỗ sửa cho "old" (không chép lại cả file dài).',
-      '   - Nếu gặp [sha256_mismatch], hãy gọi lại repo_read để kiểm tra nội dung mới nhất trước khi sửa tiếp.',
-      '3. Bước bắt tay đầu tiên: chỉ xuất đúng 1 khối dưới đây (không viết thêm phía sau):',
-      '```bridge-call',
-      '{"tool":"repo_list","arguments":{"path":"@profiles"}}',
-      '```',
-      `Đích mặc định: @${defId} (Local URL: http://127.0.0.1:${STATE.port || 8931})`,
-      ...profLines,
-    ].join('\n');
-  } else if (AGENT_MODE === 'mcp') {
-    $('agentModeHint').innerHTML = 'Cách 1A (<b>Meta Muse / Claude Connector / Cursor / Antigravity</b>): Gắn MCP Endpoint <code>/mcp</code> kèm <code>Authorization: Bearer &lt;TOKEN&gt;</code>; nếu phiên chat chưa bật MCP connector, Claude sẽ tự fallback sang Chế độ B (<code>bridge-call</code>).';
-    $('agentGuide').value = [
-      `Tôi vừa nối connector muse-bridge tại https://${STATE.tailscale_domain}/mcp (đích mặc định: @${defId}).`,
-      'Hãy thực hiện quy trình Bắt tay & Tự chẩn đoán ngay nhé:',
-      '1. Nếu bạn có native MCP tool `repo_list`, hãy gọi `repo_list(path="@profiles")` (nếu lượt đầu bị tunnel cold-start timeout thì thử lại 1 lần), tiếp theo gọi `repo_status` & `repo_read("@muse-bridge/docs/AGENT-SKILL.md")`.',
-      '2. FALLBACK WEB CHAT: Nếu trong phiên chat này bạn KHÔNG thấy native tool `repo_list` (ví dụ đang mở claude.ai/claude.com mà chưa bật connector), hãy chuyển ngay sang Chế độ B (Chrome Extension) bằng cách chỉ xuất ĐÚNG 1 khối lệnh dưới đây ở CUỐI CÙNG tin nhắn (KHÔNG viết thêm chữ phía sau) rồi dừng chờ [MUSE_BRIDGE_RESULT]:',
-      '```bridge-call',
-      '{"tool":"repo_list","arguments":{"path":"@profiles"}}',
-      '```',
-      ...profLines,
-    ].join('\n');
-  } else {
-    $('agentModeHint').innerHTML = 'Cách 1B (<b>ChatGPT Custom GPT Actions / HTTP Agent</b>): Nhập OpenAPI URL <code>/ui/api/openapi.json</code> (Bearer Auth), kèm fallback tự động sang <code>bridge-call</code> nếu bị khoá HTTP.';
-    $('agentGuide').value = [
-      `OpenAPI 3.1 Schema URL: https://${STATE.tailscale_domain}/ui/api/openapi.json (REST: POST /ui/api/tools/<tên_tool>)`,
-      'Hãy bắt đầu bằng cách gọi dispatchTool / repo_list với {"path": "@profiles"}, chào tôi kèm danh sách đích đang bật và xác nhận xem được trạng thái repo mặc định @' + defId + '.',
-      'Lưu ý: Nếu trong phiên web chat bạn không có công cụ HTTP POST trực tiếp tới endpoint trên, hãy chuyển ngay sang Chế độ B (Chrome Extension): chỉ xuất ĐÚNG 1 khối ```bridge-call {"tool":"repo_list","arguments":{"path":"@profiles"}}``` ở CUỐI CÙNG tin nhắn (không viết thêm phía sau) rồi dừng chờ [MUSE_BRIDGE_RESULT].',
-      ...profLines,
-    ].join('\n');
+const PROMPT_CACHE = new Map();
+async function renderAgentGuide() {
+  for (const m of ['gemini', 'mcp', 'openapi']) {
+    const btn = $('agBtn-' + m);
+    if (btn) btn.className = m === AGENT_MODE ? 'active-ro' : '';
   }
+  if (!STATE) return;
+  const mode = AGENT_MODE;
+  if (!PROMPT_CACHE.has(mode)) {
+    $('agentGuide').value = 'Đang nạp prompt từ server...';
+    try {
+      const d = await api('/ui/api/prompt?mode=' + encodeURIComponent(mode));
+      PROMPT_CACHE.set(mode, d.content || '');
+    } catch (e) {
+      PROMPT_CACHE.set(mode, 'Không nạp được prompt (' + e.message + '). Hãy dùng nút 📋 Copy SKILL.md (Live) — bản đầy đủ vẫn hoạt động.');
+    }
+  }
+  if (AGENT_MODE === mode) $('agentGuide').value = PROMPT_CACHE.get(mode);
 }
 
 function renderProfiles() {

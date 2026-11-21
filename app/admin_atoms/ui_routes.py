@@ -262,6 +262,15 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
         except Exception as exc:
             return _err(exc)
 
+    async def _get_prompt(request: Request) -> JSONResponse:
+        from app.admin_atoms.prompt_builder import build_agent_prompt
+
+        try:
+            mode = request.query_params.get("mode", "gemini")
+            return JSONResponse({"mode": mode, "content": build_agent_prompt(mode)})
+        except Exception as exc:
+            return _err(exc)
+
     for path, handler, methods in (
         ("/ui/api/state", _get_state, ["GET"]),
         ("/api/admin/state", _get_state, ["GET"]),
@@ -295,6 +304,7 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
         ("/api/admin/users", _get_users, ["GET"]),
         ("/ui/api/users", _post_users, ["POST"]),
         ("/api/admin/users", _post_users, ["POST"]),
+        ("/ui/api/prompt", _get_prompt, ["GET"]),
     ):
         mcp_instance.custom_route(path, methods=methods)(handler)
 

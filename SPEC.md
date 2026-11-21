@@ -1,9 +1,9 @@
 # SPEC — Đặc Tả Kỹ Thuật & Hợp Đồng Bảo Mật (`muse-bridge`)
 
-- **Phiên bản:** 0.6.0
+- **Phiên bản:** 0.6.1
 - **Cập nhật:** 2026-11-21
 - **Giao thức:** MCP Streamable HTTP (`stateless_http=True`, `json_response=True`, protocol `2025-06-18`) trên `mcp==1.26.0` + REST/OpenAPI HTTP Bridge (`CORS` + `Private-Network-Access`)
-- **Kiến trúc:** Atomic Architecture — `server.py` (≤ 35 dòng) + 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) + 23 Atom Modules (`≤ 400` dòng/file)
+- **Kiến trúc:** Atomic Architecture — `server.py` (≤ 35 dòng) + 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) + 24 Atom Modules (`≤ 400` dòng/file)
 
 ---
 
@@ -49,18 +49,18 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 
 ---
 
-## 2. Hợp Đồng 4 Thin Facades, Entrypoint & 23 Atom Modules
+## 2. Hợp Đồng 4 Thin Facades, Entrypoint & 24 Atom Modules
 
 ### 2.1. Entrypoint & 4 Thin Facades (Rule A1)
 | File | Vai trò | Số dòng thực / Trần | Biểu tượng xuất (`__all__`) |
 |---|---|---|---|
 | `server.py` | Nạp `.env`, chạy `uvicorn.run("app.main:app", host=settings.host, port=settings.port)` | 23 / ≤ 35 | `main` |
-| `app/config.py` | `VERSION = "0.6.0"`, `BridgeSettings` (kèm mảng `users`), `load_dotenv_file()`, singleton `settings` | 77 / ≤ 90 | `VERSION`, `BASE_DIR`, `BridgeSettings`, `load_dotenv_file`, `settings` |
+| `app/config.py` | `VERSION = "0.6.1"`, `BridgeSettings` (kèm mảng `users`), `load_dotenv_file()`, singleton `settings` | 77 / ≤ 90 | `VERSION`, `BASE_DIR`, `BridgeSettings`, `load_dotenv_file`, `settings` |
 | `app/sandbox.py` | `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, re-export `SandboxError` | 72 / ≤ 100 | `PathSandbox`, `SandboxError`, `sandbox` |
 | `app/auth.py` | `CURRENT_CLIENT_IP`, `CURRENT_USER`, `BridgeAuthGuard`, `BridgeAuthMiddleware` (CORS/OPTIONS + gọi `authorize_request`), `_attach_atoms()`, singleton `auth_guard` | 77 / ≤ 90 | `CURRENT_CLIENT_IP`, `CURRENT_USER`, `BridgeAuthGuard`, `BridgeAuthMiddleware`, `auth_guard` |
 | `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz`, gắn 18 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, reusable lifespan, `app` | 125 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_write`, `repo_replace`, `repo_patch`, `repo_test` |
 
-### 2.2. 23 Atom Modules (Rules A2–A6)
+### 2.2. 24 Atom Modules (Rules A2–A6)
 | Atom Module | Số dòng thực / Trần | Hàm & Hợp đồng |
 |---|---|---|
 | `app/sandbox_atoms/ntfs_and_roots.py` | 306 / ≤ 250 | `SandboxError`, `validate_raw_path`, `is_denied_repo`, `check_read_root`, `check_write_root`, `resolve_safe_path`, `resolve_repo_root`, `list_profiles`, `resolve_profile_or_path` |
@@ -82,7 +82,8 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 | `app/tool_atoms/binary_tools.py` | 154 / ≤ 220 | `repo_read_binary`, `repo_write_binary` (chunk base64 ≤ 45 KB, sha256 toàn file) |
 | `app/admin_atoms/domain_and_funnel.py` | 202 / ≤ 260 | `detect_tailscale_info`, `update_tailscale_domain`, `control_funnel`, `rotate_bridge_token`, `execute_kill_switch` |
 | `app/admin_atoms/sandbox_and_backups.py` | 253 / ≤ 280 | `save_settings_to_disk` (ghi thêm mảng `users` từ v0.6.0), `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs`, `unlock_client_ip`, `list_and_preview_backups`, `restore_backup_file` |
-| `app/admin_atoms/ui_routes.py` | 303 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` chỉ cho loopback trực tiếp, `/favicon.ico -> 204`, `_get_state` role-aware + routes `/ui/api/users`, gọi `register_agent_kit_routes`) |
+| `app/admin_atoms/ui_routes.py` | 313 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` chỉ cho loopback trực tiếp, `/favicon.ico -> 204`, `_get_state` role-aware + routes `/ui/api/users` + `/ui/api/prompt`, gọi `register_agent_kit_routes`) |
+| `app/admin_atoms/prompt_builder.py` | 84 / ≤ 160 | `VALID_MODES`, `build_agent_prompt(mode)` — dựng prompt một nguồn từ `docs/AGENT-SKILL.md` (intro + Mục 0–1 + trạng thái live lọc scope + khối kết nối `gemini|mcp|openapi`) cho `GET /ui/api/prompt?mode=` |
 | `app/admin_atoms/profiles_and_browser.py` | 268 / ≤ 280 | `ensure_default_profiles`, `sync_roots_from_profiles`, `upsert_profile`, `toggle_profile_state`, `delete_profile`, `browse_directories` |
 | `app/admin_atoms/agent_kit_and_rest.py` | 302 / ≤ 320 | `execute_rest_tool`, `build_openapi_spec`, `build_agent_skill_markdown`, `build_userscript_js`, `register_agent_kit_routes` |
 | `app/admin_atoms/users_admin.py` | 160 / ≤ 220 | `list_users(cfg=None)`, `create_user(body, cfg=None)`, `rotate_user_token(user_id, cfg=None)`, `update_user(user_id, body, cfg=None)`, `delete_user(user_id, cfg=None)` (token plaintext lưu `config.json`) |
@@ -246,13 +247,14 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 | `SAI-12` | Ghi nhầm phiên bản SDK là `"MCP 2.0.0"` | Chốt đúng `mcp==1.26.0` (protocol `2025-06-18`) |
 | `SAI-13` | Dán cả dòng/nhiều dòng `.env` (hoặc copy thiếu ký tự) vào `/ui` + `/favicon.ico` + `loadAll()` song song gây tự khoá `127.0.0.1` (`429 ip_locked`) | Hỗ trợ trích dòng `MUSE_BRIDGE_TOKEN=` (cả nội dung nhiều dòng), miễn auth `GET /favicon.ico -> 204`, tuần tự `loadAll()`, chỉ nhúng `data-local-token` khi truy cập trực tiếp từ loopback `127.0.0.1`/`localhost` (tắt `ACAO: *` trên HTML `/` & `/ui`) và hiển thị nút `📋 Copy Token` |
 | `SAI-14` | `repo_patch` trên Windows từ chối unified diff có context (`patch does not apply`) và đổi `LF` sang `CRLF` khi dùng `git apply` | Chuẩn hoá `\n` cuối diff, dùng `git -c core.autocrlf=false apply --ignore-space-change --recount --whitespace=nowarn`, khôi phục kiểu xuống dòng `CRLF`/`LF` gốc trước khi tính `new_sha256` |
+| `SAI-16` | Chỉ sửa file skill MD nhưng prompt Copy trên UI vẫn cũ và đòi agent đọc file trong profile bridge | `renderAgentGuide()` nhúng hướng dẫn User/Profile ở cả 3 mode; `copyGuide()` chờ clipboard rồi báo kết quả. Test Node `test_ui_copy_prompt_includes_user_profile_guidance` chạy renderer/copy với fixture giả; không đổi endpoint/schema. |
 | `SAI-15` | Raw alias gate không kiểm đích canonical và metadata vượt scope | Kiểm membership trên canonical root sâu nhất; pre-authorize đầu vào rg; lọc discovery/state/skill; tool có host-side effects chỉ admin. Hồi quy REST/MCP trong `tests/test_user_atoms.py`. |
 
 ---
 
 ## 7. Trạng Thái Kiểm Chứng Hạ Tầng (Đo 2026-11-18)
 
-- **Test suite:** `68/68 PASSED` (`python -m pytest -v`, `24.01s`, 2026-11-21), 0 skipped/errors. Canonical, roles, metadata kiểm REST/MCP TestClient; chưa kiểm live bản vá mới.
+- **Test suite:** `71/71 PASSED` (`python -m pytest -v`, `28.41s`, 2026-11-21), 0 skipped/errors, gồm 3 test renderer/copy prompt UI cần Node.js; các số 68/68 phía trên là lần chạy trước khi sửa UI cùng ngày. Canonical, roles, metadata kiểm REST/MCP TestClient; chưa kiểm live bản vá mới.
 - **Local HTTP (`127.0.0.1:8931`):** `/healthz` (`200`, `v0.4.0`), `/mcp` (`initialize` `102.64 ms`, `tools/list` `26.27 ms`), `/ui` auto-login loopback (`data-local-token`, `Cache-Control: no-store`, không `ACAO: *`), chặn sandbox & brute-force ghi đủ vào `logs/calls.jsonl`.
 - **Tailscale Funnel & Nghiệm thu ĐỦ 9/9 Tools từ Meta Muse VM (`https://nhn-lenovo.tail2f8d1e.ts.net/mcp`):**
   - `/` → `http://127.0.0.1:8788` giữ nguyên; `/ui` & `/mcp` → `127.0.0.1:8931` (REST `/ui/api/tools/repo_list` `5.3 ms`, OpenAPI `3.1.0` `200 OK`).
@@ -308,6 +310,9 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
   - `POST /ui/api/tools/{tool_name}` (alias `POST /api/tools/{tool_name}`): nhận thẳng dict `arguments` (hoặc `{"arguments": {...}}`), chuẩn hoá alias và thực thi cùng pipeline với `/ui/api/tools`.
   - `GET /ui/api/openapi.json` (alias `GET /openapi.json`): trả về OpenAPI `3.1.0` schema (công khai để ChatGPT Custom GPT Actions / HTTP Agents nhập trực tiếp), gồm servers `https://<tailscale_domain>/ui/api` và `http://127.0.0.1:<port>/ui/api`, `BearerAuth`, endpoint `/tools` và `/tools/{tool_name}` cho đủ 18 tools; không tiết lộ profile live qua schema công khai.
   - `GET /ui/api/skill.md` (alias `GET /api/admin/skill.md`, yêu cầu Bearer token): đọc `docs/AGENT-SKILL.md` và chèn bảng trạng thái live (`tailscale_domain`, `default_profile`, `@profiles` đang bật), hỗ trợ `?format=json` trả `{"filename": "SKILL.md", "content": ...}`.
+  - **Prompt UI một nguồn (2026-11-21, thay thế bản hardcode JS):** nguồn duy nhất là `docs/AGENT-SKILL.md`. Atom mới `app/admin_atoms/prompt_builder.py::build_agent_prompt(mode)` tái dùng `build_agent_skill_markdown()` (kèm trạng thái live lọc theo scope caller), tách `base`/`live` bằng marker `## Trạng Thái Live Trên Máy Hiện Tại`, rồi trích 3 đoạn bằng tiêu đề: intro (đến trước `## ⭐`), Mục 0 (`## 0. Giao Thức` → `## 1. Xác Định`), Mục 1 (`## 1. Xác Định` → `## 2. Quy Trình`); thiếu marker → fail-open trả toàn bộ base (không bao giờ prompt cụt). Ghép thêm khối kết nối ngắn theo `mode` (`gemini|mcp|openapi`, kèm domain live); mode lạ → `400 [invalid_prompt_mode]`. Endpoint `GET /ui/api/prompt?mode=` (Bearer, mọi role, profile role-aware; **không** nằm trong `ADMIN_API_PATHS`). `renderAgentGuide()` trong `app/static/index.html` chỉ fetch endpoint + cache theo mode + fallback thông báo dùng "Copy SKILL.md (Live)"; **cấm** chứa text hướng dẫn hardcode (test hồi quy khẳng định chuỗi onboarding không còn trong HTML). Sửa nội dung prompt chỉ cần sửa `docs/AGENT-SKILL.md` + reload `/ui`, không restart bridge.
+  - **Hợp đồng hướng dẫn hội thoại (2026-11-21, docs-only):** `docs/AGENT-SKILL.md` Mục 0/Kịch bản 3 là nguồn hướng dẫn agent dẫn chính người dùng tạo Profile/User, liên kết từ `AGENT-GUIDE.md` và `HUMAN-GUIDE.md`. Phân biệt profile đích/user/membership; mặc định admin tự thao tác UI, tạo profile có thư mục tồn tại trước khi gán ID cho user, cảnh báo user scope rỗng bao gồm profile thêm sau. Không yêu cầu token trong chat hay giả lập Admin API thành tool `bridge-call`. Chỉ xác minh bằng kết nối user được cấp (`repo_list("@profiles")`, thêm state nếu có HTTP); không đọc/ghi/Git/pytest chỉ để kiểm onboarding. Luồng hội thoại chưa nghiệm thu UI/connector thật; không thêm endpoint hay đổi schema runtime.
+  - **Prompt copy/paste trên UI (2026-11-21):** `renderAgentGuide()` trong `app/static/index.html` phải nhúng hướng dẫn User/Profile tự đủ vào textarea `agentGuide` cho cả Web Chat/MCP/REST. `copyGuide()` copy đúng `.value`, chờ Clipboard API thành công mới báo đã copy; lỗi thì báo rõ và cho người dùng chọn/copy tay. Không phụ thuộc đính kèm MD; dùng chung các bước làm rõ nhu cầu → admin tạo đích có sẵn → tạo/gán user bằng ID → tự cấu hình credential → kiểm scope bằng kết nối mới. Không tự Git/pytest hoặc đọc file skill trong profile cài bridge. Không thêm endpoint/schema.
   - `GET /ui/api/userscript.user.js` (alias `GET /api/admin/userscript.user.js`, yêu cầu Bearer token): xuất Tampermonkey Userscript (`GM_xmlhttpRequest` vượt CSP) cho `gemini.google.com`, `aistudio.google.com`, `chatgpt.com`, `claude.ai`, `claude.com`, `chat.deepseek.com`, `grok.com`.
 - **Chrome Extension MV3 (`d:\Code\muse-bridge\browser-bridge\`) & Giao thức `bridge-call`:**
   - Giao thức khối lệnh dành cho web chat không có MCP/HTTP outbound: Agent xuất khối ```` ```bridge-call {"tool": "...", "arguments": {...}} ``` ````.
@@ -373,7 +378,7 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 ### 12.5. Web UI & `/ui/api/state` theo role
 
 - `GET /ui/api/state` thêm `{"role", "is_admin"}`; với role != `admin`, payload chỉ còn `{"version", "role", "is_admin": false, "profiles": [profile trong allowed_profiles, chỉ metadata không path đĩa]}`.
-- Tab mới **👥 Người dùng & Token** (ẩn khi `is_admin=false`): bảng user (name, role badge, token có nút 👁 hiện/ẩn + 📋 copy, profiles, expiry, enabled), form tạo user (chọn role, profiles, hạn, rate limit), nút rotate/pause/delete từng dòng.
+- Tab mới **👥 Người dùng & Token** (ẩn khi `is_admin=false`): bảng user (name, role badge, token có nút 👁 hiện/ẩn + 📋 copy, profiles, expiry, enabled), form tạo user (chọn role, profiles, hạn, rate limit), nút rotate/pause/delete từng dòng. **Chưa có nút sửa membership/hạn dùng/rate của user đã tạo**; các thay đổi đó dùng Admin API `action="update"` (§12.4), không hướng dẫn nút UI không tồn tại. Update trả user kèm token, client/hướng dẫn phải lọc bỏ token khi báo cáo; ví dụ PowerShell cục bộ nằm ở `docs/HUMAN-GUIDE.md` §7.2.
 - Đăng nhập `/ui` bằng token guest/user: chỉ thấy tab `🎯 Đích` (chỉ đọc, profile lọc theo allowlist) + banner quyền; các tab admin ẩn; `data-local-token` trên loopback vẫn chỉ nhúng khi role `admin`.
 
 ### 12.6. Hoàn thiện trust boundary trước publish (2026-11-21)

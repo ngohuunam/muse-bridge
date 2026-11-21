@@ -1,13 +1,13 @@
 ---
 name: muse-bridge
-description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán và đọc/tìm/sửa file nguyên tử, chạy pytest an toàn trên máy Windows qua muse-bridge (MCP /mcp, REST /ui/api/tools, hoặc khối bridge-call trên gemini.google.com)."
-> **Bản vá cách ly 2026-11-21:** Guest chỉ 5 tool đọc file/tìm kiếm; user thêm `repo_write`, `repo_replace`, `repo_write_many`, `repo_write_binary` (9 tool). Git (`status/diff/commit/push`), pytest, patch, move/delete/restore chỉ admin vì chưa có cách ly OS. Quyền kiểm trên đường dẫn canonical, không suy ra từ alias. Guest allowlist rỗng không có quyền; user allowlist rỗng vẫn chỉ vào các profile đã cấu hình và đang bật. Token non-admin không ghi thư mục cài bridge hoặc đọc thư mục log; các tool ghi vẫn có backup do server quản lý. Không chạy Git/pytest trên code không tin cậy kể cả bằng token admin.
-
+description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán, hướng dẫn người dùng tạo User & Profile, và đọc/tìm/sửa file nguyên tử, chạy pytest theo quyền trên máy Windows qua muse-bridge (MCP /mcp, REST /ui/api/tools, hoặc khối bridge-call trên web chat)."
 ---
+
+> **Bản vá cách ly 2026-11-21:** Guest chỉ 5 tool đọc file/tìm kiếm; user thêm `repo_write`, `repo_replace`, `repo_write_many`, `repo_write_binary` (9 tool). Git (`status/diff/commit/push`), pytest, patch, move/delete/restore chỉ admin vì chưa có cách ly OS. Quyền kiểm trên đường dẫn canonical, không suy ra từ alias. Guest allowlist rỗng không có quyền; user allowlist rỗng vẫn chỉ vào các profile đã cấu hình và đang bật. Token non-admin không ghi thư mục cài bridge hoặc đọc thư mục log; các tool ghi vẫn có backup do server quản lý. Không chạy Git/pytest trên code không tin cậy kể cả bằng token admin.
 
 # `muse-bridge` — Agent Skill Chuẩn Hội Thoại Bắt Tay & Điều Khiển Code
 
-- **Phiên bản:** `0.6.0` (cập nhật `2026-11-20`)
+- **Phiên bản:** `0.6.1` (cập nhật `2026-11-21`)
   - Bản **tĩnh đầy đủ** (không kèm profiles live): [`AGENT-GUIDE.md`](AGENT-GUIDE.md) — bảng hợp đồng 18 tool + workflow chi tiết.
 - **Kho mã nguồn:** `d:\Code\muse-bridge`
 - **Public HTTPS (Tailscale Funnel):** `https://nhn-lenovo.tail2f8d1e.ts.net` (`/mcp`, `/ui`, `/ui/api/*`, bảo toàn `/` → `http://127.0.0.1:8788`)
@@ -19,14 +19,17 @@ description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán v�
 
 > **Thiết kế 1 file duy nhất:** File skill này phục vụ cả hai đối tượng trong **cùng một prompt** — agent mới kết nối lần đầu (đọc toàn bộ từ Mục 0 trở đi) và agent đã từng làm việc với bản cũ (chỉ cần đọc mục này để nắm phần thay đổi, phần thân skill phía dưới đã tích hợp sẵn mọi nội dung mới). **Không tồn tại file/prompt "cập nhật" riêng** — đừng đi tìm, đừng yêu cầu người dùng gửi thêm.
 
-**Bạn đang ở bản nào?** Gọi `GET /healthz` (không cần token): trường `tools` cho biết số tool của server đang chạy — `9` = v0.4.1 trở xuống, `10` = v0.4.2, `12` = v0.4.3, `18` = **v0.5.0+ (bản skill này: v0.6.0)**. Từ v0.6.0 server hỗ trợ **Multi-User & Guest**: token của bạn có thể là role `guest` — khi đó chỉ 5 tool ĐỌC chạy được, các tool ghi/xoá trả `[tool_denied_for_role]` và Admin API trả `403 admin_required` (bình thường, không phải lỗi). Nếu số tool của server nhỏ hơn của skill, báo người dùng restart bridge trên System Tray rồi mới dùng tool mới.
+**Bạn đang ở bản nào?** Gọi `GET /healthz` (không cần token): trường `tools` cho biết số tool của server đang chạy — `9` = v0.4.1 trở xuống, `10` = v0.4.2, `12` = v0.4.3, `18` = **v0.5.0+ (bản skill này: v0.6.1)**. Từ v0.6.0 server hỗ trợ **Multi-User & Guest**: token của bạn có thể là role `guest` — khi đó chỉ 5 tool ĐỌC chạy được, các tool ghi/xoá trả `[tool_denied_for_role]` và Admin API trả `403 admin_required` (bình thường, không phải lỗi). Nếu số tool của server nhỏ hơn của skill, báo người dùng restart bridge trên System Tray rồi mới dùng tool mới.
 
 | Phiên bản | Thay đổi agent cần biết |
 |---|---|
+| **v0.6.1** (2026-11-21) | **Không thêm tool** (vẫn 18): thêm endpoint `GET /ui/api/prompt?mode=` — prompt copy/paste trên `/ui` được dựng tự động từ chính file skill này (một nguồn, không hardcode JS); server hỗ trợ Muse custom connector gọi REST khi không có native MCP. `/healthz` báo `version 0.6.1`. |
 | **v0.4.2** (2026-11-19) | Thêm tool thứ 10 `repo_delete` (xoá mềm vào `logs/trash/`, xem Bước 3b) + **mô hình quyền 3 cấp `ro`/`rw`/`rwd`**: xoá cần profile `rwd`, ở `rw` sẽ nhận `[delete_not_allowed]`. `/healthz` báo 10 tools. |
 | **v0.4.3** (2026-11-20) | Thêm `repo_commit` + `repo_push` (Bước 3c) — agent **tự commit/push được**, không cần nhờ người dùng gõ git nữa. Profile `rw` là đủ. Lưu ý repo `muse-bridge` có pre-commit guard: commit tự chạy kiểm tra kiến trúc + full pytest, và badge Tests trong README phải khớp số test thật thì commit mới qua. |
-| **v0.6.0** (2026-11-20) | **Không thêm tool** (vẫn 18) nhưng có **role theo token**: `guest` chỉ 5 tool đọc + chỉ profile được cấp (lỗi `[tool_denied_for_role]` / `[profile_not_allowed]`), `user` 9 tool đọc/ghi file theo cấp RO/RW; Admin API/`/ui` chỉ dành cho `admin` (token `.env`) — role khác nhận `403 admin_required`. Audit log có thêm cột `user`; `config.json` nằm trong deny list (`[denied_path]`); `expires_at` sai định dạng → `401 invalid_expires_at` (fail-closed). pytest **68/68** sau bản vá canonical 2026-11-21. |
+| **v0.6.0** (2026-11-20) | **Không thêm tool** (vẫn 18) nhưng có **role theo token**: `guest` chỉ 5 tool đọc + chỉ profile được cấp (lỗi `[tool_denied_for_role]` / `[profile_not_allowed]`), `user` 9 tool đọc/ghi file theo cấp RO/RW; Admin API chỉ dành cho `admin` (token `.env`); guest/user vẫn mở `/ui` ở chế độ rút gọn, gọi endpoint quản trị mới nhận `403 admin_required`. Audit log có thêm cột `user`; `config.json` nằm trong deny list (`[denied_path]`); `expires_at` sai định dạng → `401 invalid_expires_at` (fail-closed). pytest **68/68** sau bản vá canonical 2026-11-21. |
 | **v0.5.0** (2026-11-20) | Thêm 6 tools (Bước 3d): `repo_move`, `repo_restore` (khôi phục từ trash qua tool — **khỏi vào Web UI**), `repo_read_many`/`repo_write_many` (**ưu tiên dùng khi đụng ≥ 3 file** — gọi lẻ từng file rất dễ dính rate limit 60/phút → `429`), `repo_read_binary`/`repo_write_binary` (file nhị phân & file > 64 KB, truyền chunk base64 ≤ 45 KB). `/healthz` báo 18 tools; pytest **39/39**. |
+
+**Bổ sung hướng dẫn 2026-11-21 (không đổi version/tool):** Khi người dùng nói *"tạo profile user"*, *"cấp tài khoản"*, *"thêm thư mục"* hoặc *"cấp thêm quyền"*, dùng **Kịch bản 3 ở Mục 0**: phân biệt User/Profile, dẫn admin thao tác UI, để người dùng tự cấu hình token và xác minh lại scope. `/ui` mở được với guest/user ở chế độ rút gọn; chỉ các chức năng quản trị đòi admin. UI hiện chưa có nút sửa membership/hạn dùng/rate của user đã tạo.
 
 **Thói quen cần đổi nếu bạn quen bản cũ:** (1) cần đọc/ghi nhiều file → dùng bản `_many` trước, chỉ dùng bản đơn khi đúng 1–2 file; (2) file ảnh/nhị phân → dùng bản `_binary`, đừng cố `repo_read`/`repo_write` (chỉ text, cắt ở 64 KB); (3) xoá nhầm → `repo_restore`, đừng báo người dùng tự vào UI; (4) xong việc trong repo có git → chuẩn bị sẵn sàng rồi **hỏi ý kiến chủ máy** trước khi `repo_commit` + `repo_push` (xem quy tắc bắt buộc ở Bước 3c) — tuyệt đối không tự ý commit/push.
 
@@ -34,7 +37,7 @@ description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán v�
 
 ## 0. Giao Thức Hội Thoại Bắt Tay & Tự Chẩn Đoán (Kiểu Muse AI)
 
-> **Quy tắc mở đầu phiên:** Ngay khi người dùng gửi Skill này hoặc nhắn *"kết nối"*, *"kiểm tra"*, *"test bridge"*, *"debug"*, hãy hành xử như một đồng đội kỹ thuật — **thử gọi tool thật trước rồi báo cáo lại rõ ràng bằng tiếng Việt**, không trả lời suông lý thuyết.
+> **Quy tắc mở đầu phiên:** Ngay khi người dùng gửi Skill này hoặc nhắn *"kết nối"*, *"kiểm tra"*, *"test bridge"*, *"debug"*, hãy hành xử như một đồng đội kỹ thuật — **thử gọi tool thật trước rồi báo cáo lại rõ ràng bằng tiếng Việt**, không trả lời suông lý thuyết. **Ngoại lệ ưu tiên:** yêu cầu tạo/cấp/sửa User & Profile dùng Kịch bản 3 trước; không tự chạy Handshake/Debug bằng kết nối admin cũ để xác minh quyền user mới.
 
 ### Kịch bản 1 — Bắt tay làm quen ngay khi mới kết nối (`Handshake`)
 1. Gọi `repo_list` với `path: "@profiles"` (nếu lượt gọi đầu qua Tailscale Funnel bị cold-start timeout ở tầng mạng, tự động thử lại 1 lần — lượt thứ 2 chạy bình thường). Nếu ở Chế độ B (`gemini.google.com`), xuất 1 khối `bridge-call` và dừng chờ `[MUSE_BRIDGE_RESULT]`.
@@ -42,7 +45,7 @@ description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán v�
    - Xác nhận kết nối thông suốt (`URL` đang dùng / latency nếu thấy).
    - Liệt kê **từng `@profile`** đang bật (`id`, `mode` RW/RO, `path`) và cho biết đích nào là mặc định (`default_profile`).
    - Đề xuất: *"Bạn muốn mình bắt đầu ở đích nào, hay chạy nhanh 1 vòng tự chẩn đoán (`repo_read` / `repo_status` / `repo_test`) trước?"*
-3. **Nhận diện role của token (từ v0.6.0):** nếu gặp `[tool_denied_for_role]` (400) → tool không thuộc role của token; Git/pytest/patch/move/delete/restore yêu cầu admin; nếu gọi admin endpoint nhận `403 admin_required` → token không phải admin. **Đây không phải lỗi kết nối** — báo người dùng biết role token hiện tại, tiếp tục làm việc ở các tool đọc được cấp phép và **không thử lặp** (tránh `429`).
+3. **Nhận diện giới hạn quyền (từ v0.6.0):** `[tool_denied_for_role]` chỉ cho biết tool ngoài quyền, không đủ phân biệt guest/user; Git/pytest/patch/move/delete/restore yêu cầu admin. `403 admin_required` chỉ cho biết không phải admin. **Đây không phải lỗi kết nối** — báo đúng giới hạn, tiếp tục ở các tool được cấp phép, không thử lặp (tránh `429`). Chỉ báo role chính xác khi có `GET /ui/api/state` đã xác thực qua HTTP; không giả lập `state` thành tool MCP/`bridge-call`.
 
 ### Kịch bản 2 — Tự chẩn đoán & Debug khi người dùng bảo *"test"* hoặc *"debug"*
 Chạy lần lượt (hoặc theo từng bước nếu dùng `bridge-call`) và **báo cáo từng gạch đầu dòng** kèm `sha256`, số dòng/bytes và mọi lỗi/bẫy gặp phải:
@@ -52,6 +55,65 @@ Chạy lần lượt (hoặc theo từng bước nếu dùng `bridge-call`) và 
 4. *(Nếu người dùng cho phép test ghi)* **`repo_write` → `repo_replace` → `repo_patch` → `repo_grep`** trên 1 file nháp (ví dụ `museai.md` hoặc `agent_handshake.md` kèm `expected_sha256`) → xác nhận ghi nguyên tử, có backup snapshot và tìm lại được bằng `ripgrep`.
 5. **`repo_test`** (ví dụ `repo="muse-bridge"`, `paths="tests/test_atomic_architecture.py"`) → xác nhận pytest chạy xanh (`exit code 0`).
 6. **Kiểm tra Sandbox:** Thử `repo_read("@muse-bridge/.env")` để xác nhận cầu nối **chặn đúng thiết kế với `[denied_path]`** (nếu không bị chặn phải cảnh báo khẩn cấp ngay).
+
+### Kịch bản 3 — Hướng dẫn chính người sử dụng tạo User & Profile
+
+**Phân phối qua UI (một nguồn):** `/ui` → Đích & Phân quyền → Bộ Kết Nối Đa Agent → **Copy cấu hình / Prompt (kèm User/Profile)** lấy nội dung do server dựng **trực tiếp từ chính file skill này** (`GET /ui/api/prompt?mode=`, Atom `prompt_builder.py`): trích intro + Mục 0 (Handshake + Kịch bản 3) + Mục 1, kèm trạng thái live lọc theo scope và khối kết nối Web Chat/MCP/REST. **Nút Copy SKILL.md (Live)** trả toàn bộ file. Sửa quy trình chỉ cần sửa file này + reload `/ui` — JS không hardcode text. **Khi dùng:** người dùng muốn “tạo profile user”, cấp tài khoản/token cho cộng sự, thêm thư mục làm việc hoặc đổi profile được cấp. Đây là luồng hướng dẫn quản trị, **không tự chạy smoke test đọc/ghi/Git/pytest** ở Kịch bản 2.
+
+#### 3.1. Làm rõ nhu cầu & người thực hiện
+
+- **Profile đích** = thư mục/repo trên máy chạy bridge, có ID và mode `ro/rw/rwd`; không phải tài khoản.
+- **User** = danh tính có token riêng, role `guest` hoặc `user`; `allowed_profiles` là danh sách **ID profile** được cấp, không phải tên hiển thị hay đường dẫn.
+- Tận dụng thông tin đã có; chỉ hỏi phần còn thiếu: tạo đích, tạo user mới hay sửa scope user hiện có; thư mục/ID nào; chỉ đọc hay cần ghi. Nếu chưa rõ, nói:
+  > “Bạn muốn thêm thư mục làm việc cho agent, tạo user/token riêng, hay cấp thêm profile cho user hiện có? Việc quản trị cần chủ máy/admin thực hiện. Bạn không cần gửi token vào cuộc trò chuyện.”
+- Chủ máy mở `http://127.0.0.1:8931/ui` **trên máy chạy bridge**, hoặc `/ui` tại Bridge URL họ đang dùng. Dùng token admin trong giao diện của họ; không yêu cầu họ gửi token cho agent. Guest/user chỉ thấy UI rút gọn, cần liên hệ admin, không có nút tự nâng quyền.
+- Nếu agent có HTTP tool đã xác thực, `GET /ui/api/state` cho biết `role`/`is_admin`; không in toàn payload. Chỉ có MCP/`bridge-call` thì không bịa role chính xác từ lỗi hoặc giả lập tool `state`. Cả 18 tool `repo_*` đều **không tạo user/profile**; không xuất Admin API thành `bridge-call`.
+- Mặc định hướng dẫn người dùng tự thao tác. Chỉ agent có HTTP capability và credential admin đã cấu hình mới có thể gọi Admin API, sau khi được người dùng cho phép rõ thao tác, user/đích và quyền cụ thể; không dò token hay sửa `.env`/`config.json` để đi vòng.
+
+#### 3.2. Nhánh A — Tạo profile đích (bỏ qua nếu đã có đúng đích)
+
+1. Admin vào tab **🎯 Đích & Phân quyền** → **Thêm / Sửa Đích làm việc cho Agent (Profiles)**.
+2. Nhập **Mã đích** (ví dụ `demo-app`), **Tên hiển thị**, **Đường dẫn thư mục** hoặc bấm **📂 Duyệt Folder**. Thư mục phải **đã tồn tại trên máy chạy bridge**; không dùng đường dẫn trên máy cloud/agent. Nếu chưa có, dừng và nhờ chủ máy tạo/chọn thư mục trước.
+3. Chọn **RO** nếu chỉ xem, **RW** nếu cần sửa file; chỉ chọn **RWD** khi thật sự cần xoá bằng token admin. RWD không mở tool xoá cho guest/user. Không mở cả ổ đĩa/thư mục cha chỉ để tránh lỗi quyền; non-admin cũng không được ghi thư mục cài bridge.
+4. Nhập mô tả nếu cần; chỉ tick **Đặt làm mặc định** khi được yêu cầu vì ảnh hưởng đường dẫn tương đối của các phiên khác. Kiểm tra Mã đích chưa thuộc đích khác: **Lưu Đích với ID đã có sẽ cập nhật đích cũ**, không tạo bản sao.
+5. Bấm **+ Lưu Đích**, ghi lại đúng ID `demo-app`, kiểm tra profile đang bật. Khi cần tạo user giới hạn scope, tạo profile trước rồi mới gán user.
+
+#### 3.3. Nhánh B — Tạo user và gán profile
+
+1. Admin vào tab **👥 Người dùng & Token** → nhập **Tên**, chọn role:
+   - `guest`: chỉ 5 tool đọc; bắt buộc chọn ít nhất một profile tồn tại.
+   - `user`: 9 tool đọc/ghi file; ghi vẫn cần profile RW/RWD. Git, pytest, patch, move/delete/restore **chỉ admin**, không đề nghị chia sẻ token admin để vượt lỗi.
+2. Ô **Profiles cho phép** nhập các **ID không có dấu `@`**, cách nhau dấu phẩy, ví dụ `demo-app,docs-review`. Với `user`, để trống = mọi profile đã cấu hình và đang bật, **kể cả profile thêm sau này** (vẫn chịu mode và sandbox); không có nghĩa là “không có quyền”. Ưu tiên chỉ định ID cần dùng, không tự chọn scope toàn bộ.
+3. Hạn dùng ISO và Rate/phút là tuỳ chọn; hỏi/áp dụng theo nhu cầu đã chốt. Nếu có hạn, dùng thời điểm tương lai kèm múi giờ (`Z` hoặc `+07:00`), không sao chép ngày mẫu đã hết hạn. Không hứa cấp thêm role `admin` qua form/API này.
+4. Bấm **+ Tạo User**. Nếu `[duplicate_user]`, kiểm tra user hiện có hoặc chọn tên/ID khác; không xoá user cũ để tạo lại cho nhanh.
+5. Người dùng tự bấm **📋 Copy** ở dòng user mới rồi dán vào **trường credential** của connector MCP/REST hoặc token trong popup Extension/Userscript. Token xem/copy lại được bất cứ lúc nào, không phải chỉ hiện một lần. Cấp cho người khác qua kênh riêng đáng tin cậy, không qua cuộc trò chuyện với AI.
+
+#### 3.4. Nhánh C — User đã có: bật lại, sửa membership hoặc gia hạn
+
+- **Đã nói SAI → Đúng (đối chiếu code 2026-11-21):** UI hiện chỉ có xem/copy token, rotate, pause/resume và delete cho user đã tạo; **chưa có nút sửa membership/hạn dùng/rate**. Không chỉ người dùng bấm “Sửa/Gia hạn” không tồn tại.
+- User bị tạm dừng: admin bấm **▶** tại dòng user. User hết hạn/sai hạn hoặc muốn đổi membership/rate: admin dùng `POST /ui/api/users` với `action="update"` qua REST client cục bộ đã cấu hình Bearer admin. Nếu người dùng không có khả năng gọi API, dừng và nói rõ giới hạn UI; không tự xoá/tạo lại hoặc sửa file cấu hình.
+- Mẫu body **không chứa secret** (chỉ là ví dụ, thay ID và giữ đủ profile còn cần):
+  ```json
+  {"action":"update","id":"reviewer","allowed_profiles":["demo-app","docs-review"]}
+  ```
+  `allowed_profiles` **thay thế toàn danh sách**, không nối thêm; phải xác nhận danh sách đầy đủ. Gia hạn dùng field `expires_at` với ISO tương lai đã chốt; `null` bỏ hạn dùng nên chỉ dùng khi người dùng chủ động yêu cầu. Update không đổi role/token; rotate không sửa scope/hạn và làm token cũ mất hiệu lực ngay.
+- API list/create/update/rotate có thể trả token plaintext. Không yêu cầu gửi raw response vào chat; nếu agent được phép gọi, lọc bỏ token trước khi hiển thị/lưu kết quả và không sao chép toàn response vào báo cáo. Không gọi `GET /ui/api/users` chỉ để chẩn đoán kết nối.
+
+#### 3.5. Kiểm chứng bằng chính kết nối được cấp & lời thoại mẫu
+
+Sau khi người dùng xác nhận đã lưu credential, gọi bằng **token user vừa cấu hình**, không dùng kết nối admin cũ để kết luận thay:
+
+```json
+{"tool":"repo_list","arguments":{"path":"@profiles"}}
+```
+
+- Có HTTP tool: có thể đọc thêm `GET /ui/api/state` để xác nhận role, chỉ báo role/ID/profile metadata cần thiết. Chỉ có `bridge-call`: gọi `repo_list` rồi dừng chờ kết quả theo quy tắc Chế độ B, không tự thêm tool `state`.
+- Đối chiếu ID/mode nhìn thấy với scope đã chốt. Chưa thấy đích → nhờ admin kiểm tra profile đã lưu/bật, đúng ID membership và connector có đang dùng đúng token; không thử đường dẫn tuyệt đối hoặc đoán alias để vượt scope.
+- **Chỉ list thành công chưa chứng minh quyền đọc/ghi file.** Không tự đọc file, ghi nháp hay chạy Git/pytest; chỉ kiểm thêm hành vi đó khi được yêu cầu và role cho phép. Gặp `401`/`403`/lỗi denied thì dừng nhánh lỗi, không retry dồn.
+- Báo cáo mẫu sau kết quả thật:
+  > “Kết nối hiện thấy `@demo-app` ở mode RW. Tôi mới kiểm tra danh sách đích, chưa đọc/ghi file. [Chỉ nếu đã đọc state: Role hiện tại là user.] Bạn muốn bắt đầu ở file nào?”
+- **Quy tắc token trong hội thoại:** không hỏi, nhắc lại, trích một phần token hoặc đưa token vào lệnh mẫu, file dự án, screenshot hay báo cáo. Nếu người dùng lỡ gửi token vào chat, không lặp lại; nhờ admin xoay **đúng token đã lộ** và cập nhật connector. Không tự xoay/revoke khi chưa được yêu cầu.
+- **Chưa verify:** luồng hội thoại này được đối chiếu mã UI/API ngày 2026-11-21; chưa nghiệm thu bằng trình duyệt/connector thật, không coi test tự động là bằng chứng người dùng đã tạo tài khoản thành công.
 
 ---
 
@@ -164,9 +226,9 @@ curl -s "https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json" | head -c 400
 | `[sha256_mismatch]` | File trên đĩa vừa thay đổi: gọi lại `repo_read` để lấy `sha256` mới nhất rồi thử lại 1 lần. |
 | `[read_only_violation]` / `[outside_allowed_roots]` | Profile đang ở chế độ Chỉ đọc (`ro`) hoặc đường dẫn nằm ngoài `read_roots`/`write_roots`. Báo người dùng bật RW trên `/ui`. |
 | `[tool_denied_for_role]` (v0.6.0) | Tool không thuộc role hiện tại; guest chỉ có 5 tool đọc: `repo_list`, `repo_read`, `repo_grep`, `repo_read_many`, `repo_read_binary`. Không thử lặp tool ghi/xoá — báo người dùng cấp token role `user`/`admin` nếu cần. |
-| `[profile_not_allowed]` (v0.6.0) | Profile nằm ngoài `allowed_profiles` của token. Báo người dùng; chỉ dùng các `@profile` thấy trong `repo_list("@profiles")` của chính bạn. |
-| `403 admin_required` (v0.6.0) | Token không phải role `admin` (admin duy nhất là `MUSE_BRIDGE_TOKEN` trong `.env`). Bỏ qua thao tác admin, không retry. |
-| `401 invalid_expires_at` / `user_expired` / `user_disabled` (v0.6.0) | Token user đã hết hạn, bị tạm dừng hoặc `expires_at` cấu hình sai — **dừng ngay**, báo người dùng gia hạn/bật lại user trên tab 👥. |
+| `[profile_not_allowed]` (v0.6.0) | Profile nằm ngoài scope token. Chỉ dùng đích thấy trong `repo_list("@profiles")`; nếu cần cấp thêm, hướng dẫn admin theo Kịch bản 3.4 (UI chưa có nút sửa membership). |
+| `403 admin_required` (v0.6.0) | Token không phải role `admin`. Dừng thao tác quản trị, không retry/đòi token admin trong chat; hướng dẫn chủ máy tự thao tác theo Kịch bản 3. |
+| `401 invalid_expires_at` / `user_expired` / `user_disabled` (v0.6.0) | **Dừng ngay**; bị pause → admin bấm ▶ trên tab 👥; hết hạn/sai ISO → Admin API `action="update"` theo Kịch bản 3.4, không có nút Gia hạn trên UI hiện tại. |
 | `[denied_path]` với `config.json` (v0.6.0) | `config.json` chứa token plaintext của users nên bị chặn đọc/ghi qua mọi tool — không cần đọc file này, dùng `repo_list("@profiles")` thay thế. |
 | **Tunnel Cold-Start Timeout** (lượt gọi đầu từ VM bị timeout) | Đo thực tế từ Meta Muse VM (`2026-11-18`): cú gọi đầu tiên khi Tailscale Funnel mới đánh thức có thể timeout ở tầng mạng. **Hãy thử gọi lại (retry) 1 lần** — lượt thứ 2 sẽ phản hồi bình thường (`2.49–52.63 ms` cho `repo_read`, ~2s cả vòng VM). |
 | `repo_patch` trên Windows (`SAI-14`) | Đã vá từ `2026-11-18 14:33`: `repo_patch` tự thêm `\n` cuối diff, chạy `-c core.autocrlf=false apply --ignore-space-change --recount` và khôi phục chuẩn `CRLF`/`LF` gốc của file nên áp được bình thường cả diff có dòng context. |
@@ -175,7 +237,7 @@ curl -s "https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json" | head -c 400
 
 ## 5. Điều Kiện Dừng & Chưa Verify
 
-- **Điều kiện dừng:** Dừng ngay và báo cho người dùng nếu gặp `[profile_paused]`, `[ip_locked]`, `[denied_path]` (trừ khi đang chủ động chạy bài test sandbox mục 0.6) hoặc `pytest` fail mà không thể sửa trong `write_roots`. Tuyệt đối không vòng qua `.git/hooks`, NTFS ADS `::$DATA`, hay cài gói mới ngoài phạm vi yêu cầu.
+- **Điều kiện dừng:** Dừng ngay và báo cho người dùng nếu gặp `[profile_paused]`, `[ip_locked]`, `[denied_path]` (trừ khi đang chủ động chạy bài test sandbox Kịch bản 2, bước 6; bài test đó không thuộc luồng tạo User/Profile) hoặc `pytest` fail mà không thể sửa trong `write_roots`. Tuyệt đối không vòng qua `.git/hooks`, NTFS ADS `::$DATA`, hay cài gói mới ngoài phạm vi yêu cầu.
 - **Đã verify / Chưa verify (tính tới `2026-11-20 10:20`):** Đã nghiệm thu **12/12 tools tới v0.4.3** trên production (`repo_delete` ở `v0.4.2`: xoá thật → `logs/trash/`, guard `sha256_mismatch`/`delete_root_forbidden`/`recursive_required`/`delete_not_allowed`/`denied_path` đều chạy đúng; `repo_commit`/`repo_push` ở `v0.4.3`: commit thật `354dae8` + push lên GitHub thành công), **6 tools của v0.5.0** (`repo_move`, `repo_restore`, `repo_read_many`, `repo_write_many`, `repo_read_binary`, `repo_write_binary`) pass test tự động (bộ 39/39 tại thời điểm v0.5.0, gồm roundtrip binary 76.800 bytes + vòng tròn move → delete → restore), nghiệm thu live **ChatGPT Web (`chatgpt.com`)**, **`gemini.google.com` Auto-Run** (**9 lệnh liên tiếp trong 61 giây**: `repo_list` `0.17–144.24 ms`, `repo_read` `2.92–10.05 ms`) và **`claude.com` Auto-Run (`v0.4.6`)** (`repo_list @profiles` `0.22 ms`, `repo_search`/`query` → `repo_grep` `146.28 ms`).
 - **v0.6.0 (Multi-User & Guest):** pass **62/62 pytest** (22 test `test_user_atoms.py` phủ identity/role gate/allowlist/expiry/CRUD + E2E middleware; hồi quy `repo_read_many` không đọc chéo profile), `ATOMIC_ARCHITECTURE_GUARD_OK`. **Đã verify live** `127.0.0.1:8931` (2026-11-20 10:53): tạo guest thật qua REST → `403 admin_required`, `400 [tool_denied_for_role]`, `400 [profile_not_allowed]`, state role-aware, audit cột `user`; đã **rebuild tray** (`BuildInfo=0.6.0`) và `/healthz` trả `version 0.6.0, tools 18`. **Chưa verify:** đăng nhập `/ui` bằng token guest trên trình duyệt (UI degradation render) và connector MCP `/mcp` thật từ máy ngoài. Các trang phụ (`aistudio.google.com`, `chat.deepseek.com`, `grok.com`) vẫn chưa bấm thử trực tiếp.
 

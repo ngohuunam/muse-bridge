@@ -47,6 +47,7 @@ ATOM_MODULES = {
     "app/admin_atoms/profiles_and_browser.py",
     "app/admin_atoms/agent_kit_and_rest.py",
     "app/admin_atoms/users_admin.py",
+    "app/admin_atoms/prompt_builder.py",
 }
 
 REQUIRED_TOOLS = (

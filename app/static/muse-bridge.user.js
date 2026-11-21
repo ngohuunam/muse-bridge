@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Muse Bridge — Gemini & AI Web File Agent
 // @namespace    muse-bridge
-// @version      0.6.0
+// @version      0.6.1
 // @description  Kết nối gemini.google.com / aistudio / chatgpt / claude / deepseek / grok với muse-bridge trên máy Windows qua GM_xmlhttpRequest (vượt CSP).
 // @match        https://gemini.google.com/*
 // @match        https://aistudio.google.com/*
@@ -729,7 +729,7 @@
     const dock = document.createElement('div');
     dock.id = 'mb-dock';
     dock.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:99999;background:#fff;color:#0f172a;border:1px solid #cbd5e1;border-radius:12px;padding:10px 12px;box-shadow:0 8px 24px rgba(15,23,42,.12);font:12px system-ui;width:270px';
-    dock.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🔌 Muse Bridge <span style="color:#64748b;font-weight:500">v0.6.0</span></b><label style="cursor:pointer"><input id="mb-auto" type="checkbox" ${cfg.autoRun ? 'checked' : ''}> Auto-Run</label></div>
+    dock.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🔌 Muse Bridge <span style="color:#64748b;font-weight:500">v0.6.1</span></b><label style="cursor:pointer"><input id="mb-auto" type="checkbox" ${cfg.autoRun ? 'checked' : ''}> Auto-Run</label></div>
       <input id="mb-url" value="${cfg.url}" placeholder="Bridge URL" style="width:100%;box-sizing:border-box;padding:5px;margin-bottom:5px;border:1px solid #cbd5e1;border-radius:6px">
       <input id="mb-tok" type="password" value="${cfg.token}" placeholder="MUSE_BRIDGE_TOKEN" style="width:100%;box-sizing:border-box;padding:5px;margin-bottom:6px;border:1px solid #cbd5e1;border-radius:6px">
       <button id="mb-run-last" style="width:100%;background:#16a34a;color:#fff;border:none;border-radius:6px;padding:6px;margin-bottom:5px;font-weight:600;cursor:pointer">▶ Quét &amp; chạy lệnh cuối</button>

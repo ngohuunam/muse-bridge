@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Muse Bridge — Web AI File Agent",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Cho phép gemini.google.com, ChatGPT, Claude Web, AI Studio, DeepSeek và Grok đọc/sửa file & chạy pytest an toàn qua muse-bridge.",
   "permissions": ["storage"],
   "host_permissions": [

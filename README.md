@@ -1,10 +1,10 @@
 # `muse-bridge` — Cầu Nối Đa AI Agent (Muse AI, Gemini Web, ChatGPT, Claude) Trên Windows
 
-[![Version](https://img.shields.io/badge/Version-0.6.0-blue)](file:///d:/Code/muse-bridge/CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/Tests-68%2F68%20Passing-brightgreen)](file:///d:/Code/muse-bridge/tests/)
+[![Version](https://img.shields.io/badge/Version-0.6.1-blue)](file:///d:/Code/muse-bridge/CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/Tests-73%2F73%20Passing-brightgreen)](file:///d:/Code/muse-bridge/tests/)
 [![MCP](https://img.shields.io/badge/MCP-1.26.0%20(2025--06--18)-purple)](file:///d:/Code/muse-bridge/SPEC.md)
 
-- **Phiên bản:** 0.6.0
+- **Phiên bản:** 0.6.1
 - **📚 Tài liệu:** [Hướng dẫn Người dùng](file:///d:/Code/muse-bridge/docs/HUMAN-GUIDE.md) · [Hướng dẫn Agent đầy đủ](file:///d:/Code/muse-bridge/docs/AGENT-GUIDE.md) · [AGENT-SKILL live](file:///d:/Code/muse-bridge/docs/AGENT-SKILL.md) · [SPEC](file:///d:/Code/muse-bridge/SPEC.md)
 - **Kho mã nguồn:** `d:\Code\muse-bridge`
 - **Mục đích:** Cho phép AI Agent từ xa hoặc nền web đọc, tìm regex (`ripgrep`), xem `git status`/`git diff`, sửa file nguyên tử (`expected_sha256` + backup snapshot) và chạy `pytest` an toàn trên máy Windows thông qua:
@@ -12,7 +12,7 @@
   - **Cách 2 (Web Chat bị khoá mạng):** **Chrome Extension MV3** (`v0.6.0`, [browser-bridge](file:///d:/Code/muse-bridge/browser-bridge/manifest.json)) + **Tampermonkey Userscript** (`v0.6.0`, [muse-bridge.user.js](file:///d:/Code/muse-bridge/app/static/muse-bridge.user.js)) + [AGENT-SKILL.md](file:///d:/Code/muse-bridge/docs/AGENT-SKILL.md) giúp **`gemini.google.com`**, ChatGPT Web, **Claude Web (`claude.ai` / `claude.com`)**, AI Studio, DeepSeek và Grok sửa file qua khối `bridge-call` (tự ánh xạ alias `repo_search`/`query` → `repo_grep`/`pattern`).
   - **Web Control Center (`/ui`):** Giao diện quản trị sáng, đơn giản để quản lý **Multi-Profile đích (`@profiles`)**, duyệt thư mục (`📂 Duyệt Folder`), tạm dừng/tiếp tục tức thì, đổi quyền `RO`/`RW`, cập nhật nóng tên miền Tailscale, bật/tắt Funnel, xem Audit Log, mở khoá IP và khôi phục Backup.
   - **Multi-User & Guest (v0.6.0):** Cấp **token riêng** cho từng người/agent qua tab **👥 Người dùng & Token** — role `guest` **chỉ đọc 5 tool** trên các profile được chọn (không chạm Admin API), role `user` 9 tool đọc/ghi file theo cấp `RO/RW` của profile. Token lưu plaintext trong `config.json` để owner xem/copy lại mọi lúc; rate limit tính riêng từng user; audit log ghi cột `user`.
-- **Kiến trúc:** Atomic Architecture — [server.py](file:///d:/Code/muse-bridge/server.py) (23/35 dòng) + 4 Thin Facades ([config.py](file:///d:/Code/muse-bridge/app/config.py), [sandbox.py](file:///d:/Code/muse-bridge/app/sandbox.py), [auth.py](file:///d:/Code/muse-bridge/app/auth.py), [main.py](file:///d:/Code/muse-bridge/app/main.py)) + 23 Atom Modules (`≤ 400` dòng/file). Xem [ATOMIC-ARCHITECTURE-GUIDE.md](file:///d:/Code/muse-bridge/docs/ATOMIC-ARCHITECTURE-GUIDE.md) và [SPEC.md](file:///d:/Code/muse-bridge/SPEC.md).
+- **Kiến trúc:** Atomic Architecture — [server.py](file:///d:/Code/muse-bridge/server.py) (23/35 dòng) + 4 Thin Facades ([config.py](file:///d:/Code/muse-bridge/app/config.py), [sandbox.py](file:///d:/Code/muse-bridge/app/sandbox.py), [auth.py](file:///d:/Code/muse-bridge/app/auth.py), [main.py](file:///d:/Code/muse-bridge/app/main.py)) + 24 Atom Modules (`≤ 400` dòng/file). Xem [ATOMIC-ARCHITECTURE-GUIDE.md](file:///d:/Code/muse-bridge/docs/ATOMIC-ARCHITECTURE-GUIDE.md) và [SPEC.md](file:///d:/Code/muse-bridge/SPEC.md).
 
 > **Bản vá cách ly 2026-11-21:** Guest chỉ 5 tool đọc file/tìm kiếm; user thêm `repo_write`, `repo_replace`, `repo_write_many`, `repo_write_binary` (9 tool). Git (`status/diff/commit/push`), pytest, patch, move/delete/restore chỉ admin vì chưa có cách ly OS. Quyền kiểm trên đường dẫn canonical, không suy ra từ alias. Guest allowlist rỗng không có quyền; user allowlist rỗng vẫn chỉ vào các profile đã cấu hình và đang bật. Token non-admin không ghi thư mục cài bridge hoặc đọc thư mục log; các tool ghi vẫn có backup do server quản lý. Không chạy Git/pytest trên code không tin cậy kể cả bằng token admin.
 
@@ -41,7 +41,7 @@ python -c "import secrets; print('MUSE_BRIDGE_TOKEN=' + secrets.token_hex(32))"
 - Kiểm tra server đang sống tại cổng `8931`:
   ```powershell
   curl.exe -s http://127.0.0.1:8931/healthz
-  # Kỳ vọng: {"status":"ok","version":"0.6.0","tools":18}
+  # Kỳ vọng: {"status":"ok","version":"0.6.1","tools":18}
   ```
 - Mở [`.env`](file:///d:/Code/muse-bridge/.env) để copy giá trị `MUSE_BRIDGE_TOKEN=...` (dùng cho bước đăng nhập UI và cấu hình Agent).
 
@@ -112,6 +112,8 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://nhn-lenovo.tail2f8d1e.ts.
   - Tạo **guest** (bắt buộc chọn ≥ 1 profile; chỉ dùng 5 tool đọc) hoặc **user** (9 tool đọc/ghi file, profile `[]` = tất cả) kèm hạn dùng ISO và rate/phút tuỳ chọn.
   - Token dạng `mb_g_<32hex>` / `mb_u_<32hex>`, lưu plaintext trong `config.json` — nút **👁 Xem** và **📋 Copy** lấy lại token bất kỳ lúc nào; **🔑** xoay token, **⏸/▶** tạm dừng, **🗑** xoá (hiệu lực ngay).
   - Agent/cộng sự dán token riêng vào connector MCP/REST như token admin; Admin API (rotate token, kill-switch, duyệt ổ đĩa…) chỉ role `admin` (token `.env`) gọi được, role khác nhận `403 admin_required`. Guest đăng nhập `/ui` chỉ thấy danh sách profile được cấp (ẩn 4 tab admin).
+  - **Hướng dẫn User & Profile cho agent (2026-11-21):** [AGENT-SKILL.md — Kịch bản 3](docs/AGENT-SKILL.md#kịch-bản-3--hướng-dẫn-chính-người-sử-dụng-tạo-user--profile) có lời thoại làm rõ nhu cầu, tạo đích → tạo user/gán ID → người dùng tự cấu hình token → kiểm `repo_list("@profiles")` bằng đúng kết nối được cấp. Không yêu cầu dán token vào chat. UI chưa có nút sửa membership/hạn dùng/rate cho user cũ; xem [Human Guide §7.2](docs/HUMAN-GUIDE.md#72-tạo--quản-lý) về Admin API `action="update"`.
+  - **Copy trực tiếp trên UI:** vào tab **Đích & Phân quyền** → **Bộ Kết Nối Đa Agent** → chọn Web Chat/MCP/OpenAPI → bấm **Copy cấu hình / Prompt (kèm User/Profile)**. Prompt được dựng **tự động từ `docs/AGENT-SKILL.md` (một nguồn duy nhất)** qua `GET /ui/api/prompt?mode=` — có hướng dẫn tạo đích/user và kiểm quyền, dán thẳng cho agent, không cần đính kèm file MD. Đổi nội dung prompt chỉ cần sửa file skill + reload `/ui`, không sửa JS, không restart bridge. **Sau khi cập nhật code cần restart tray** để endpoint mới sống; trước khi restart UI sẽ hiện gợi ý dùng "Copy SKILL.md (Live)".
 - **Tab 📜 Nhật ký hoạt động & Tab 🕒 Khôi phục File:**
   - Xem real-time mọi lệnh từ Agent (`logs/calls.jsonl`), mở khoá IP bị chặn brute-force (`429 ip_locked`).
   - Xem lại và khôi phục nguyên tử các bản backup snapshot tự động trong `logs/backups/` trước mọi thao tác sửa/ghi file.
@@ -160,7 +162,13 @@ Cấu hình tại `/ui` → tab **Đích làm việc**, hoặc qua `POST /ui/api
 
 ---
 
-## 5. Kiểm Thử (`39/39 Passing`) & Kết Quả Đo Thực Tế (`2026-11-18`)
+## 5. Kiểm Thử (`73/73 Passing`) & Kết Quả Đo Thực Tế
+
+- **Prompt UI một nguồn (2026-11-21):** `python -m pytest -v` → **73 passed trong 16.96s**, 0 skipped/errors. Thay 3 test cũ bằng 5 test: endpoint `/ui/api/prompt` cho 3 mode (kèm profile live theo scope, không lộ credential), từ chối mode lạ `400 [invalid_prompt_mode]`, và UI nạp prompt từ fetch (mock Node) với hồi quy "không còn text hardcode trong index.html". Chạy test cần Node.js trong PATH. Chưa nghiệm thu UI live sau restart daemon.
+
+- **Hồi quy UI prompt hardcode (Task 7.6, cùng ngày trước khi tách một nguồn):** `python -m pytest -v` → **71 passed trong 28.41s** tại thời điểm đó; số liệu này là lịch sử, bản hiện hành là 73/73 phía trên.
+
+- **Hồi quy UI prompt User/Profile (2026-11-21):** `python -m pytest -v` → **71 passed trong 28.41s**, 0 skipped/errors. Thông tin Task 7.5 cùng ngày (trước khi sửa UI) ghi 68 passed; bảng bên dưới giữ các phép đo lịch sử ngày 2026-11-18, không phải số đo lại trong lượt này.
 
 ```powershell
 python d:\Code\muse-bridge\scripts\sync_repo_rules.py --check
@@ -171,7 +179,7 @@ python -m pytest -v
 | Phép đo | Kết quả quan sát |
 |---|---|
 | `python -m pytest -v` (toàn suite 7 files) | **33/33 PASSED** (`25.50s`, 0 skipped, 0 errors, đã kiểm cả `repo_replace` fallback/backtick, `SAI-14` & REST tool alias `repo_search` → `repo_grep`) |
-| `GET http://127.0.0.1:8931/healthz` | `200 OK` (`{"status":"ok","version":"0.6.0","tools":18}`) |
+| `GET http://127.0.0.1:8931/healthz` | `200 OK` (`{"status":"ok","version":"0.6.1","tools":18}`) |
 | `OPTIONS https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools` | `204 No Content` (`access-control-allow-origin: *`, `access-control-allow-private-network: true`) |
 | `GET https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json` | `200 OK` (`openapi: 3.1.0`, `10` paths công khai) |
 | `POST https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools/repo_list` (`@profiles`) | `200 OK` (`5.3 ms`, `ok: True`, `["smart-ai-router", "muse-bridge"]`) |

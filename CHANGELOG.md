@@ -2,6 +2,37 @@
 
 Mọi thay đổi quan trọng của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.6.1] - 2026-11-21
+
+### Changed — Prompt UI một nguồn từ `docs/AGENT-SKILL.md` (2026-11-21)
+
+- **Atom mới `app/admin_atoms/prompt_builder.py`** (84 dòng): `build_agent_prompt(mode)` tái dùng `build_agent_skill_markdown()` (một nguồn duy nhất), tách base/live bằng marker `## Trạng Thái Live Trên Máy Hiện Tại`, trích intro (trước `## ⭐`) + Mục 0 + Mục 1 theo tiêu đề, fail-open trả nguyên base nếu thiếu marker, ghép khối kết nối ngắn theo `mode` (`gemini|mcp|openapi`, dùng `replace("{domain}", ...)` thay `format()` vì JSON braces). Mode lạ → `[invalid_prompt_mode]`.
+- **Endpoint `GET /ui/api/prompt?mode=`** (`ui_routes.py` 303 → 313 dòng): Bearer, mọi role (không nằm trong `ADMIN_API_PATHS`), profile live lọc theo scope caller như `skill.md`; trả `{"mode", "content"}`.
+- **`app/static/index.html`:** xoá toàn bộ text hướng dẫn hardcode trong `renderAgentGuide()` (~45 dòng JS) — giờ chỉ fetch endpoint + cache theo mode + đặt placeholder trong lúc nạp + fallback thông báo dùng "Copy SKILL.md (Live)" khi fetch lỗi. Hint trên UI ghi rõ cơ chế một nguồn. Hồi quy một nguồn: test khẳng định chuỗi onboarding **không còn** trong HTML.
+- **Bugs sửa trong quá trình làm (SAI-17):** (1) `str.format()` nuốt JSON braces trong khối gemini → `KeyError '"tool"'`, đổi sang `replace`; (2) `str.partition()` không giữ heading marker trong phần sau → live block mất tiêu đề "Trạng Thái Live", ghép lại `_LIVE_MARKER + after`.
+- **Tests:** thay 3 test cũ bằng 5 test (`test_prompt_endpoint_derives_from_skill_md_single_source[3 mode]`, `test_prompt_endpoint_rejects_unknown_mode_and_requires_auth`, `test_ui_prompt_filled_from_endpoint_and_not_hardcoded` — Node với mock `api`, cache chặn fetch lặp, lỗi fetch dẫn về Copy SKILL.md); thêm `prompt_builder.py` vào `ATOM_MODULES` (`test_atomic_architecture.py`). Full suite **73/73 passed trong 16.96s**, 0 skipped/errors.
+- **Docs đồng bộ:** AGENTS.md + ATOMIC-ARCHITECTURE-GUIDE (bảng Atom + số dòng), SPEC §2.2/§10, README badge `73/73`, AGENT-SKILL/HUMAN-GUIDE/AGENT-GUIDE ghi cơ chế một nguồn, PLAN Task 7.7.
+- **Lưu ý vận hành:** daemon đang chạy bản cũ sẽ trả `404` cho `/ui/api/prompt` cho tới khi restart tray; UI reload vẫn nạp JS mới và hiển thị fallback "Copy SKILL.md (Live)" — không mất chức năng. Chưa nghiệm thu UI live sau restart và hội thoại agent ngoài. Không đổi version `0.6.0`, không đổi auth/tool/tool schema; `MuseBridgeTray.exe` là thay đổi có sẵn từ trước, không chạm.
+
+- **Version bump 0.6.0 → 0.6.1 theo quy tắc bump-on-commit của owner (2026-11-21):** mỗi commit bump patch +1, không phân biệt loại thay đổi (`0.6.9` → `0.7.0`, `0.9.9` → `1.0.0`). Đồng bộ: `app/config.py` VERSION, `src_tray/Version.g.cs` + tray exe qua `build_tray.cmd`, client cosmetic (`browser-bridge/manifest.json`, `muse-bridge.user.js` @version + dock, `content.js` dock), ví dụ `/healthz` hiện hành trong README/HUMAN-GUIDE/AGENT-GUIDE. Chưa commit — bump nằm trong commit khi được lệnh.
+
+### Fixed — Prompt copy/paste trên Dashboard (2026-11-21)
+
+- `app/static/index.html::renderAgentGuide()`: nhúng hướng dẫn tạo đích/user/membership tự đủ vào textarea `agentGuide` cho cả Web Chat/MCP/OpenAPI; không chỉ cập nhật file MD, không đòi agent đọc profile cài bridge hoặc tự Git/pytest. Giữ metadata live và coi đó không phải bằng chứng scope của token agent. Hỗ trợ Muse custom REST connector khi không có native MCP.
+- UI thêm nhãn textarea, tăng khung đọc lên 230 px và ghi rõ nút **Copy cấu hình / Prompt (kèm User/Profile)**. `copyGuide()` chờ Clipboard API hoàn tất mới báo thành công; từ chối/không có clipboard báo copy tay, không dùng execCommand. Hint dùng textContent thay HTML parser.
+- `tests/test_admin_ui_and_api.py`: thêm 3 test renderer/copy chạy Node với fixture giả (RED missing onboarding → GREEN), kiểm đủ bước quản trị, không lộ token, Web Chat kết thúc ở code fence và clipboard success/denied/unavailable. Full suite **71/71 passed trong 28.41s**, 0 skipped/errors ngày 2026-11-21; Node.js cần trong PATH cho test, không thêm package runtime.
+- Đồng bộ README/SPEC/PLAN, 3 guide, AGENTS và architecture guide; cập nhật số dòng routing đo lại và sync 4 rule sinh. Đính chính: nút Copy SKILL.md (Live) và Copy cấu hình / Prompt có nguồn khác nhau; sửa MD không tự cập nhật prompt UI. Không đổi version `0.6.0`, endpoint/schema, auth, token/profile thật, Extension hay requirements.txt. `MuseBridgeTray.exe` đã có thay đổi từ trước, không chạm.
+- Đã xem render Dashboard live localhost; không tạo user/profile thật. Chưa nghiệm thu hội thoại agent ngoài. Clipboard đã kiểm bằng mock trong Node; click browser MCP bị timeout trong công cụ, không coi là pass tương tác mọi chế độ.
+
+### Docs — Hướng dẫn agent dẫn người dùng tạo User & Profile (2026-11-21)
+
+- `docs/AGENT-SKILL.md` Mục 0/Kịch bản 3: thêm luồng hội thoại phân biệt profile đích/user/membership, làm rõ nhu cầu, hướng dẫn admin tạo profile trước rồi user/gán ID, người dùng tự cấu hình credential và xác minh bằng chính kết nối được cấp. Cảnh báo user scope rỗng bao gồm profile thêm sau; không tự nâng quyền, đổi default, gọi admin qua `bridge-call`, đọc/ghi/Git/pytest để kiểm onboarding hoặc yêu cầu token trong chat.
+- Sửa metadata skill: đưa blockquote bản vá cách ly ra khỏi YAML frontmatter để giữ `name`/`description` hợp lệ; description nhận diện nhu cầu tạo User/Profile, giữ version runtime `0.6.0` và 18 tool.
+- Đính chính hướng dẫn `/ui` (non-admin có bản rút gọn) và gia hạn/sửa membership/rate (chưa có nút UI, dùng Admin API `action="update"`, thay thế toàn allowlist; không xoá/tạo lại hay rotate để sửa hạn). API trả token plaintext nên yêu cầu lọc output, không gửi raw response vào chat.
+- `docs/HUMAN-GUIDE.md` §7.2: đồng bộ thứ tự tạo đích/user và thêm ví dụ PowerShell cục bộ nhập credential qua prompt ẩn, chỉ in trạng thái/ID. `docs/AGENT-GUIDE.md`, `README.md` trỏ tới quy trình skill duy nhất; `SPEC.md` §10/§12.5 ghi hợp đồng hướng dẫn và giới hạn UI; `PLAN.md` Task 7.5 ghi phạm vi và phần chưa verify.
+- Không đổi `AGENTS.md`, các rule sinh (`CLAUDE.md`, `GEMINI.md`, `.clinerules`, `.cursorrules`) hoặc `docs/ATOMIC-ARCHITECTURE-GUIDE.md`: không đổi code, Atom, chữ ký public hay quy tắc kiến trúc; không cập nhật lại số dòng không bị tác động. `requirements.txt` không đổi vì không thêm dependency. Không sửa UI, Extension, endpoint/schema hoặc token/runtime config.
+- Kiểm chứng ngày 2026-11-21: `python -m pytest -v` → **68 passed trong 57.11s**, 0 skipped/errors; architecture guard PASS. Dry-run 3 prompt giả (guest review, thêm scope/gia hạn, guest gửi token) phát hiện và đã sửa xung đột Handshake/onboarding, suy role từ lỗi và tham chiếu sandbox không tồn tại. Chưa verify UI/connector/hội thoại agent bên ngoài hay chạy ví dụ PowerShell với token thật; kiểm tự động không thay cho nghiệm thu onboarding live.
+
 ## [0.6.0] - 2026-11-20
 
 ### Added — Multi-User & Guest Access
