@@ -71,6 +71,7 @@ def repo_delete(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_delete")
 
     try:
         resolved = sb.resolve_safe_path(path, mode="delete", must_exist=True)

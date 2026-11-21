@@ -1,16 +1,20 @@
 # `muse-bridge` — Cầu Nối Đa AI Agent (Muse AI, Gemini Web, ChatGPT, Claude) Trên Windows
 
-[![Version](https://img.shields.io/badge/Version-0.5.0-blue)](file:///d:/Code/muse-bridge/CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/Tests-39%2F39%20Passing-brightgreen)](file:///d:/Code/muse-bridge/tests/)
+[![Version](https://img.shields.io/badge/Version-0.6.0-blue)](file:///d:/Code/muse-bridge/CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/Tests-68%2F68%20Passing-brightgreen)](file:///d:/Code/muse-bridge/tests/)
 [![MCP](https://img.shields.io/badge/MCP-1.26.0%20(2025--06--18)-purple)](file:///d:/Code/muse-bridge/SPEC.md)
 
-- **Phiên bản:** 0.5.0
+- **Phiên bản:** 0.6.0
+- **📚 Tài liệu:** [Hướng dẫn Người dùng](file:///d:/Code/muse-bridge/docs/HUMAN-GUIDE.md) · [Hướng dẫn Agent đầy đủ](file:///d:/Code/muse-bridge/docs/AGENT-GUIDE.md) · [AGENT-SKILL live](file:///d:/Code/muse-bridge/docs/AGENT-SKILL.md) · [SPEC](file:///d:/Code/muse-bridge/SPEC.md)
 - **Kho mã nguồn:** `d:\Code\muse-bridge`
 - **Mục đích:** Cho phép AI Agent từ xa hoặc nền web đọc, tìm regex (`ripgrep`), xem `git status`/`git diff`, sửa file nguyên tử (`expected_sha256` + backup snapshot) và chạy `pytest` an toàn trên máy Windows thông qua:
   - **Cách 1 (MCP & OpenAPI/REST):** MCP Streamable HTTP (`POST /mcp`) cho **Muse AI**, Claude Web, Antigravity, Cursor; và REST/OpenAPI `3.1.0` (`GET /ui/api/openapi.json`, `POST /ui/api/tools`) cho **ChatGPT Custom GPT Actions** & HTTP Agents.
-  - **Cách 2 (Web Chat bị khoá mạng):** **Chrome Extension MV3** (`v0.4.6`, [browser-bridge](file:///d:/Code/muse-bridge/browser-bridge/manifest.json)) + **Tampermonkey Userscript** (`v0.4.6`, [muse-bridge.user.js](file:///d:/Code/muse-bridge/app/static/muse-bridge.user.js)) + [AGENT-SKILL.md](file:///d:/Code/muse-bridge/docs/AGENT-SKILL.md) giúp **`gemini.google.com`**, ChatGPT Web, **Claude Web (`claude.ai` / `claude.com`)**, AI Studio, DeepSeek và Grok sửa file qua khối `bridge-call` (tự ánh xạ alias `repo_search`/`query` → `repo_grep`/`pattern`).
+  - **Cách 2 (Web Chat bị khoá mạng):** **Chrome Extension MV3** (`v0.6.0`, [browser-bridge](file:///d:/Code/muse-bridge/browser-bridge/manifest.json)) + **Tampermonkey Userscript** (`v0.6.0`, [muse-bridge.user.js](file:///d:/Code/muse-bridge/app/static/muse-bridge.user.js)) + [AGENT-SKILL.md](file:///d:/Code/muse-bridge/docs/AGENT-SKILL.md) giúp **`gemini.google.com`**, ChatGPT Web, **Claude Web (`claude.ai` / `claude.com`)**, AI Studio, DeepSeek và Grok sửa file qua khối `bridge-call` (tự ánh xạ alias `repo_search`/`query` → `repo_grep`/`pattern`).
   - **Web Control Center (`/ui`):** Giao diện quản trị sáng, đơn giản để quản lý **Multi-Profile đích (`@profiles`)**, duyệt thư mục (`📂 Duyệt Folder`), tạm dừng/tiếp tục tức thì, đổi quyền `RO`/`RW`, cập nhật nóng tên miền Tailscale, bật/tắt Funnel, xem Audit Log, mở khoá IP và khôi phục Backup.
-- **Kiến trúc:** Atomic Architecture — [server.py](file:///d:/Code/muse-bridge/server.py) (23/35 dòng) + 4 Thin Facades ([config.py](file:///d:/Code/muse-bridge/app/config.py), [sandbox.py](file:///d:/Code/muse-bridge/app/sandbox.py), [auth.py](file:///d:/Code/muse-bridge/app/auth.py), [main.py](file:///d:/Code/muse-bridge/app/main.py)) + 16 Atom Modules (`≤ 400` dòng/file). Xem [ATOMIC-ARCHITECTURE-GUIDE.md](file:///d:/Code/muse-bridge/docs/ATOMIC-ARCHITECTURE-GUIDE.md) và [SPEC.md](file:///d:/Code/muse-bridge/SPEC.md).
+  - **Multi-User & Guest (v0.6.0):** Cấp **token riêng** cho từng người/agent qua tab **👥 Người dùng & Token** — role `guest` **chỉ đọc 5 tool** trên các profile được chọn (không chạm Admin API), role `user` 9 tool đọc/ghi file theo cấp `RO/RW` của profile. Token lưu plaintext trong `config.json` để owner xem/copy lại mọi lúc; rate limit tính riêng từng user; audit log ghi cột `user`.
+- **Kiến trúc:** Atomic Architecture — [server.py](file:///d:/Code/muse-bridge/server.py) (23/35 dòng) + 4 Thin Facades ([config.py](file:///d:/Code/muse-bridge/app/config.py), [sandbox.py](file:///d:/Code/muse-bridge/app/sandbox.py), [auth.py](file:///d:/Code/muse-bridge/app/auth.py), [main.py](file:///d:/Code/muse-bridge/app/main.py)) + 23 Atom Modules (`≤ 400` dòng/file). Xem [ATOMIC-ARCHITECTURE-GUIDE.md](file:///d:/Code/muse-bridge/docs/ATOMIC-ARCHITECTURE-GUIDE.md) và [SPEC.md](file:///d:/Code/muse-bridge/SPEC.md).
+
+> **Bản vá cách ly 2026-11-21:** Guest chỉ 5 tool đọc file/tìm kiếm; user thêm `repo_write`, `repo_replace`, `repo_write_many`, `repo_write_binary` (9 tool). Git (`status/diff/commit/push`), pytest, patch, move/delete/restore chỉ admin vì chưa có cách ly OS. Quyền kiểm trên đường dẫn canonical, không suy ra từ alias. Guest allowlist rỗng không có quyền; user allowlist rỗng vẫn chỉ vào các profile đã cấu hình và đang bật. Token non-admin không ghi thư mục cài bridge hoặc đọc thư mục log; các tool ghi vẫn có backup do server quản lý. Không chạy Git/pytest trên code không tin cậy kể cả bằng token admin.
 
 ---
 
@@ -37,7 +41,7 @@ python -c "import secrets; print('MUSE_BRIDGE_TOKEN=' + secrets.token_hex(32))"
 - Kiểm tra server đang sống tại cổng `8931`:
   ```powershell
   curl.exe -s http://127.0.0.1:8931/healthz
-  # Kỳ vọng: {"status":"ok","version":"0.5.0","tools":18}
+  # Kỳ vọng: {"status":"ok","version":"0.6.0","tools":18}
   ```
 - Mở [`.env`](file:///d:/Code/muse-bridge/.env) để copy giá trị `MUSE_BRIDGE_TOKEN=...` (dùng cho bước đăng nhập UI và cấu hình Agent).
 
@@ -83,8 +87,8 @@ tailscale funnel status
    ```
 
 ### 2.3. Kết nối **`gemini.google.com`**, **`claude.com`** & Web Chat (AI Studio, ChatGPT Free, DeepSeek, Grok)
-1. Mở Chrome tới `chrome://extensions`, bật **Developer mode** (góc trên bên phải), bấm **Load unpacked** và chọn thư mục `d:\Code\muse-bridge\browser-bridge` ([manifest.json](file:///d:/Code/muse-bridge/browser-bridge/manifest.json), phiên bản `v0.4.6`).
-   - *(Thay thế nếu dùng Tampermonkey)*: vào Web UI `/ui` → bấm **🧩 Tải Userscript** (hoặc `GET /ui/api/userscript.user.js`) để cài `muse-bridge.user.js` (`v0.4.6`).
+1. Mở Chrome tới `chrome://extensions`, bật **Developer mode** (góc trên bên phải), bấm **Load unpacked** và chọn thư mục `d:\Code\muse-bridge\browser-bridge` ([manifest.json](file:///d:/Code/muse-bridge/browser-bridge/manifest.json), phiên bản `v0.6.0`).
+   - *(Thay thế nếu dùng Tampermonkey)*: vào Web UI `/ui` → bấm **🧩 Tải Userscript** (hoặc `GET /ui/api/userscript.user.js`) để cài `muse-bridge.user.js` (`v0.6.0`).
 2. Bấm icon **Muse Bridge** trên thanh công cụ Chrome:
    - Chọn **Bridge URL**: `Localhost :8931` (`http://127.0.0.1:8931`) nếu chạy cùng máy, hoặc `Tailscale Funnel` (`https://nhn-lenovo.tail2f8d1e.ts.net`).
    - Dán `MUSE_BRIDGE_TOKEN` → bật **Auto-Run** (nếu muốn tự chạy & tự gửi kết quả lại cho Web AI) → bấm **Lưu** & **Kiểm tra kết nối**.
@@ -104,6 +108,10 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://nhn-lenovo.tail2f8d1e.ts.
   - Thêm/Sửa/Xoá nhiều thư mục đích (`profiles`), bấm **📂 Duyệt Folder** để chọn trực quan từng ổ đĩa/thư mục.
   - Chuyển tức thì **⏸ Tạm dừng / ▶ Tiếp tục** (khi tạm dừng, mọi lệnh của Agent vào đích đó bị chặn ngay với lỗi `[profile_paused]`), đổi **Đọc & Ghi (RW) / Chỉ đọc (RO)**, hoặc **⭐ Mặc định**.
   - Khung **🤖 Bộ Kết Nối Đa Agent & Tải `SKILL.md`**: chọn nhanh cấu hình cho Gemini Web / MCP / OpenAPI kèm nút copy/tải `SKILL.md` live và Userscript.
+- **Tab 👥 Người dùng & Token (v0.6.0):**
+  - Tạo **guest** (bắt buộc chọn ≥ 1 profile; chỉ dùng 5 tool đọc) hoặc **user** (9 tool đọc/ghi file, profile `[]` = tất cả) kèm hạn dùng ISO và rate/phút tuỳ chọn.
+  - Token dạng `mb_g_<32hex>` / `mb_u_<32hex>`, lưu plaintext trong `config.json` — nút **👁 Xem** và **📋 Copy** lấy lại token bất kỳ lúc nào; **🔑** xoay token, **⏸/▶** tạm dừng, **🗑** xoá (hiệu lực ngay).
+  - Agent/cộng sự dán token riêng vào connector MCP/REST như token admin; Admin API (rotate token, kill-switch, duyệt ổ đĩa…) chỉ role `admin` (token `.env`) gọi được, role khác nhận `403 admin_required`. Guest đăng nhập `/ui` chỉ thấy danh sách profile được cấp (ẩn 4 tab admin).
 - **Tab 📜 Nhật ký hoạt động & Tab 🕒 Khôi phục File:**
   - Xem real-time mọi lệnh từ Agent (`logs/calls.jsonl`), mở khoá IP bị chặn brute-force (`429 ip_locked`).
   - Xem lại và khôi phục nguyên tử các bản backup snapshot tự động trong `logs/backups/` trước mọi thao tác sửa/ghi file.
@@ -131,7 +139,7 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://nhn-lenovo.tail2f8d1e.ts.
 | Write | `repo_patch` | Parse & xác thực unified diff (`diff_validator`), backup snapshot, `git apply` |
 | Exec | `repo_test` | Chạy `pytest -p no:cacheprovider` chỉ trong `tests/` của `repo`, env đã xoá secret |
 | Write | `repo_delete` | **Chỉ profile `rwd`.** Đưa tệp/thư mục vào `logs/trash/` (phục hồi được), chặn xoá root/profile, `recursive=true` cho thư mục |
-| Write | `repo_commit` | **Profile `rw` trở lên.** Stage thay đổi (trừ deny list + `exclude`) rồi `git commit -m`; chặn commit file nhạy cảm, `[nothing_to_commit]` khi không có gì staged |
+| Write | `repo_commit` — ⛔ chỉ chạy khi chủ máy ra lệnh hoặc đã được hỏi ý kiến (quy tắc ở `docs/AGENT-SKILL.md` Bước 3c) | **Profile `rw` trở lên.** Stage thay đổi (trừ deny list + `exclude`) rồi `git commit -m`; chặn commit file nhạy cảm, `[nothing_to_commit]` khi không có gì staged |
 | Write | `repo_push` | **Profile `rw` trở lên.** `git push <remote> <branch>` (mặc định branch hiện tại), remote/branch được kiểm tra chặt, timeout tối đa 300s |
 | Write | `repo_move` | Đổi tên/di chuyển tệp/thư mục trong `write_roots` (đích phải chưa tồn tại, chặn di chuyển gốc profile, hỗ trợ `expected_sha256`) |
 | Write | `repo_restore` | Liệt kê `logs/trash/` hoặc khôi phục 1 mục đã xoá mềm về `dest_path` chỉ định |
@@ -163,7 +171,7 @@ python -m pytest -v
 | Phép đo | Kết quả quan sát |
 |---|---|
 | `python -m pytest -v` (toàn suite 7 files) | **33/33 PASSED** (`25.50s`, 0 skipped, 0 errors, đã kiểm cả `repo_replace` fallback/backtick, `SAI-14` & REST tool alias `repo_search` → `repo_grep`) |
-| `GET http://127.0.0.1:8931/healthz` | `200 OK` (`{"status":"ok","version":"0.5.0","tools":18}`) |
+| `GET http://127.0.0.1:8931/healthz` | `200 OK` (`{"status":"ok","version":"0.6.0","tools":18}`) |
 | `OPTIONS https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools` | `204 No Content` (`access-control-allow-origin: *`, `access-control-allow-private-network: true`) |
 | `GET https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json` | `200 OK` (`openapi: 3.1.0`, `10` paths công khai) |
 | `POST https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/tools/repo_list` (`@profiles`) | `200 OK` (`5.3 ms`, `ok: True`, `["smart-ai-router", "muse-bridge"]`) |

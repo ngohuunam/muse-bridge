@@ -8,6 +8,11 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from starlette.responses import JSONResponse
+from starlette.types import Receive, Scope, Send
+
+from app.auth_atoms import user_store as _user_store
+
 _TRUSTED_PROXY_HOSTS = {None, "", "127.0.0.1", "::1", "localhost", "testclient"}
 PUBLIC_PATHS: tuple[str, ...] = ("/healthz", "/", "/ui", "/favicon.ico", "/openapi.json", "/ui/api/openapi.json")
 
@@ -45,6 +50,50 @@ async def send_cors_preflight(send: Callable[[dict[str, Any]], Awaitable[None]])
     """Trả ngay HTTP 204 cho CORS preflight OPTIONS (kể cả Chrome Private Network Access)."""
     await send({"type": "http.response.start", "status": 204, "headers": list(CORS_HEADERS)})
     await send({"type": "http.response.body", "body": b""})
+
+
+def client_ip_from_scope(scope: Scope, headers: Mapping[str, str]) -> str:
+    """Trích IP client từ ASGI scope + headers (tiện dùng trong middleware facade)."""
+    client = scope.get("client")
+    return extract_client_ip(None, headers, client[0] if client else None)
+
+
+async def send_json_error(
+    scope: Scope, receive: Receive, send: Send, payload: dict[str, Any], status: int
+) -> None:
+    """Gửi JSON response lỗi (kèm WWW-Authenticate khi 401) trực tiếp qua ASGI."""
+    headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+    await JSONResponse(payload, status_code=status, headers=headers)(scope, receive, send)
+
+
+def authorize_request(
+    guard: Any, scope: Scope, path: str, headers: Mapping[str, str]
+) -> dict[str, Any]:
+    """Quyết định truy cập HTTP: trả {'ip','user'} nếu ĐẠT, ngược lại {'status','payload'} chặn.
+
+    Thứ tự kiểm: IP lockout → Bearer identity (owner/user) → gate Admin API (403)
+    → rate limit theo user. Mọi nhánh chặn đều ghi audit log.
+    """
+    ip = client_ip_from_scope(scope, headers)
+    identity = guard.resolve_token_identity(headers.get("authorization"))
+    user, token_ok = identity.get("user"), bool(identity.get("ok"))
+    uid = str(user.get("id")) if user else None
+    if guard.is_ip_locked(ip) and not (ip in ("127.0.0.1", "::1") and token_ok):
+        guard.log_auth_event(ip=ip, status="ip_locked", reason="ip_locked", user=uid)
+        return {"status": 429, "payload": {"error": "ip_locked", "detail": "IP temporarily locked"}}
+    if not token_ok:
+        guard.record_auth_failure(ip)
+        reason = str(identity.get("reason") or "invalid_token")
+        guard.log_auth_event(ip=ip, status="auth_failed", reason=reason, user=uid)
+        return {"status": 401, "payload": {"error": "auth_failed", "detail": reason}}
+    guard.clear_auth_failures(ip)
+    if _user_store.is_admin_api_path(path) and str(user.get("role")) != "admin":
+        guard.log_tool_call(tool="admin", status="denied", ip=ip, user=uid, reason="admin_required")
+        return {"status": 403, "payload": {"error": "admin_required", "detail": "Admin role required"}}
+    if not guard.check_rate_limit(str(user.get("id")), limit=user.get("rate_limit_per_minute")):
+        guard.log_auth_event(ip=ip, status="rate_limited", reason="rate_limit_exceeded", user=uid)
+        return {"status": 429, "payload": {"error": "rate_limited", "detail": "Rate limit exceeded"}}
+    return {"ip": ip, "user": user}
 
 
 def extract_client_ip(
@@ -91,17 +140,28 @@ def _clean_token_value(raw: str) -> str:
 
 
 def verify_bearer_token(self: Any, auth_header: str | None) -> bool:
-    """So sánh constant-time Authorization: Bearer <token> với MUSE_BRIDGE_TOKEN."""
-    expected = (self.settings.token or os.environ.get("MUSE_BRIDGE_TOKEN", "")).strip()
-    if not expected or not auth_header:
-        return False
-    parts = auth_header.strip().split(None, 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        return False
-    provided = _clean_token_value(parts[1])
-    if not provided:
-        return False
-    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+    """So sánh constant-time Authorization: Bearer <token> với owner token hoặc token user."""
+    return bool(self.resolve_token_identity(auth_header)["ok"])
+
+
+def resolve_token_identity(self: Any, auth_header: str | None) -> dict[str, Any]:
+    """Resolve Bearer token → {'ok', 'reason', 'user'}: owner (.env) hoặc user trong config.json."""
+    provided = ""
+    if auth_header:
+        parts = auth_header.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            provided = _clean_token_value(parts[1])
+    if provided:
+        expected = (self.settings.token or os.environ.get("MUSE_BRIDGE_TOKEN", "")).strip()
+        if expected and hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+            return {"ok": True, "reason": None, "user": _user_store.owner_identity()}
+        user = self.find_user_by_token(provided)
+        if user is not None:
+            reason = _user_store.assert_user_active(user)
+            if reason:
+                return {"ok": False, "reason": reason, "user": user}
+            return {"ok": True, "reason": None, "user": user}
+    return {"ok": False, "reason": None, "user": None}
 
 
 def is_ip_locked(self: Any, ip: str, now: float | None = None) -> bool:
@@ -143,13 +203,14 @@ def check_rate_limit(
     self: Any,
     token_key: str = "default",
     now: float | None = None,
+    limit: int | None = None,
 ) -> bool:
-    """Giới hạn tốc độ tối đa rate_limit_per_minute request trong cửa sổ trượt 60 giây."""
+    """Giới hạn tốc độ tối đa `limit` (mặc định rate_limit_per_minute) request trong cửa sổ trượt 60 giây."""
     ts = time.time() if now is None else float(now)
-    limit = int(self.settings.rate_limit_per_minute)
+    effective = int(limit) if limit else int(self.settings.rate_limit_per_minute)
     with self._state_lock:
         hits = [t for t in self._rate_hits.get(token_key, []) if ts - t < 60.0]
-        if len(hits) >= limit:
+        if len(hits) >= effective:
             self._rate_hits[token_key] = hits
             return False
         hits.append(ts)

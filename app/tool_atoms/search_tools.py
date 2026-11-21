@@ -24,6 +24,7 @@ def repo_grep(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_grep")
 
     if not pattern:
         raise ValueError("[invalid_ntfs_path] Search pattern must not be empty")
@@ -36,6 +37,40 @@ def repo_grep(
             duration_ms=(time.perf_counter() - t0) * 1000,
         )
         raise ValueError(str(exc)) from exc
+
+    user = _auth_mod.CURRENT_USER.get()
+    restricted = user is not None and user.get("role") != "admin"
+    targets = [str(root)]
+    if restricted and root.is_dir():
+        targets = []
+        pending = [root]
+        visited = set()
+        arg_size = 0
+        while pending:
+            directory = pending.pop()
+            if directory in visited:
+                continue
+            visited.add(directory)
+            try:
+                children = sorted(directory.iterdir())
+            except OSError:
+                continue
+            for child in children:
+                if child.name in (".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"):
+                    continue
+                try:
+                    safe = sb.resolve_safe_path(str(child), mode="read", must_exist=True)
+                except SandboxError:
+                    continue
+                if safe.is_dir():
+                    pending.append(safe)
+                elif safe.is_file():
+                    targets.append(str(safe))
+                    arg_size += len(str(safe)) + 3
+                    if arg_size > 24_000:
+                        raise ValueError("[search_scope_too_large] Search a narrower authorized directory")
+        if not targets:
+            return {"pattern": pattern, "root": str(root), "matches": [], "count": 0, "truncated": False}
 
     limit = max(1, min(int(max_results), 200))
     cmd = [
@@ -61,7 +96,7 @@ def repo_grep(
     ]
     if glob:
         cmd.extend(["--glob", glob])
-    cmd.extend(["-e", pattern, "--", str(root)])
+    cmd.extend(["-e", pattern, "--", *targets])
 
     try:
         proc = subprocess.run(
@@ -81,7 +116,7 @@ def repo_grep(
         raise ValueError("[timeout_killed] ripgrep exceeded timeout") from exc
 
     if proc.returncode not in (0, 1):
-        err_msg = proc.stderr.strip() or f"ripgrep failed with code {proc.returncode}"
+        err_msg = "ripgrep failed" if restricted else (proc.stderr.strip() or f"ripgrep failed with code {proc.returncode}")
         ag.log_tool_call(
             tool="repo_grep", status="error", path=str(root), reason="rg_error",
             duration_ms=(time.perf_counter() - t0) * 1000,

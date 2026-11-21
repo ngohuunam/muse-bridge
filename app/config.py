@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -40,6 +40,7 @@ class BridgeSettings:
     denied_repos: list[str] = field(default_factory=list)
     default_profile: str = "smart-ai-router"
     profiles: list[dict[str, Any]] = field(default_factory=list)
+    users: list[dict[str, Any]] = field(default_factory=list)
     tailscale_domain: str = "nhn-lenovo.tail2f8d1e.ts.net"
     allowed_hosts: list[str] = field(default_factory=lambda: [
         "127.0.0.1:*", "localhost:*", "[::1]:*",

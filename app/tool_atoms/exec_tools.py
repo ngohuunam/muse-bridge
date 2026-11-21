@@ -62,6 +62,7 @@ def repo_test(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_test")
 
     try:
         repo_root = sb.resolve_repo_root(repo, mode="read")

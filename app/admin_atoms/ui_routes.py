@@ -66,17 +66,37 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
         return Response(status_code=204)
 
     async def _get_state(_request: Request) -> JSONResponse:
+        import app.auth as _auth_mod
         import app.config as _cfg_mod
+        import app.sandbox as _sb_mod
         from app.admin_atoms.domain_and_funnel import detect_tailscale_info
         from app.admin_atoms.profiles_and_browser import ensure_default_profiles
         from app.admin_atoms.sandbox_and_backups import list_discovered_repos, query_audit_logs
 
         cfg = _cfg_mod.settings
+        cur_user = _auth_mod.CURRENT_USER.get() or {}
+        role = str(cur_user.get("role") or "admin")
+        if role != "admin":
+            return JSONResponse({
+                "version": _cfg_mod.VERSION,
+                "role": role,
+                "is_admin": False,
+                "user_id": cur_user.get("id"),
+                "default_profile": _sb_mod.sandbox.visible_default_profile(),
+                "profiles": _sb_mod.sandbox.list_profiles(),
+                "mode_legend": {
+                    "ro": {"label": "Chỉ đọc", "level": 0},
+                    "rw": {"label": "Đọc & Ghi", "level": 1},
+                    "rwd": {"label": "Đọc, Ghi & Xoá", "level": 2},
+                },
+            })
         ensure_default_profiles(cfg)
         ts_info = detect_tailscale_info()
         audit_info = query_audit_logs(limit=25)
         return JSONResponse({
             "version": _cfg_mod.VERSION,
+            "role": role,
+            "is_admin": True,
             "host": cfg.host,
             "port": cfg.port,
             "tailscale_domain": cfg.tailscale_domain,
@@ -219,6 +239,29 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
         except Exception as exc:
             return _err(exc)
 
+    async def _get_users(_request: Request) -> JSONResponse:
+        from app.admin_atoms.users_admin import list_users
+
+        return JSONResponse(list_users())
+
+    async def _post_users(request: Request) -> JSONResponse:
+        from app.admin_atoms import users_admin
+
+        try:
+            body = await _json_body(request)
+            action = str(body.get("action") or "")
+            if action == "create":
+                return JSONResponse(users_admin.create_user(body))
+            if action == "rotate":
+                return JSONResponse(users_admin.rotate_user_token(str(body.get("id") or "")))
+            if action == "update":
+                return JSONResponse(users_admin.update_user(str(body.get("id") or ""), body))
+            if action == "delete":
+                return JSONResponse(users_admin.delete_user(str(body.get("id") or "")))
+            return JSONResponse({"error": "invalid_action"}, status_code=400)
+        except Exception as exc:
+            return _err(exc)
+
     for path, handler, methods in (
         ("/ui/api/state", _get_state, ["GET"]),
         ("/api/admin/state", _get_state, ["GET"]),
@@ -248,6 +291,10 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
         ("/api/admin/backups", _get_backups, ["GET"]),
         ("/ui/api/backups/restore", _post_restore, ["POST"]),
         ("/api/admin/backups/restore", _post_restore, ["POST"]),
+        ("/ui/api/users", _get_users, ["GET"]),
+        ("/api/admin/users", _get_users, ["GET"]),
+        ("/ui/api/users", _post_users, ["POST"]),
+        ("/api/admin/users", _post_users, ["POST"]),
     ):
         mcp_instance.custom_route(path, methods=methods)(handler)
 

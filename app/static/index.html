@@ -184,10 +184,11 @@
       </section>
 
       <nav class="tabs">
-        <button class="tab-btn active" data-tab="connect" onclick="switchTab('connect')">🌐 Tên miền & Kết nối</button>
+        <button class="tab-btn active" data-tab="connect" data-admin-only onclick="switchTab('connect')">🌐 Tên miền & Kết nối</button>
         <button class="tab-btn" data-tab="repos" onclick="switchTab('repos')">🎯 Đích & Phân quyền</button>
-        <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">📜 Nhật ký hoạt động</button>
-        <button class="tab-btn" data-tab="backups" onclick="switchTab('backups')">🕒 Khôi phục File</button>
+        <button class="tab-btn" data-tab="users" data-admin-only onclick="switchTab('users')">👥 Người dùng & Token</button>
+        <button class="tab-btn" data-tab="logs" data-admin-only onclick="switchTab('logs')">📜 Nhật ký hoạt động</button>
+        <button class="tab-btn" data-tab="backups" data-admin-only onclick="switchTab('backups')">🕒 Khôi phục File</button>
       </nav>
 
       <section class="panel active" id="tab-connect">
@@ -215,7 +216,9 @@
       </section>
 
       <section class="panel" id="tab-repos">
-        <div class="card">
+        <div class="card hidden" id="guestBanner"></div>
+        <div class="prof-grid hidden" id="guestProfGrid"></div>
+        <div class="card admin-only">
           <h2>Thêm / Sửa Đích làm việc cho Agent (Profiles)</h2>
           <p class="sub">Agent chỉ cần gọi <code>repo_list("@profiles")</code> để tự thấy mọi đích đang bật, hoặc dùng cú pháp <code>@mã-đích/file.py</code>.</p>
           <div class="row" style="margin-top:14px">
@@ -259,7 +262,7 @@
           </details>
         </div>
 
-        <div class="card">
+        <div class="card admin-only">
           <div class="row" style="justify-content:space-between;margin-bottom:12px">
             <div><h2>Thư mục tự động quét trong read_roots</h2><p class="sub">Bật/tắt nhanh quyền cho các repo con trong thư mục gốc.</p></div>
             <div style="width:230px"><input id="repoSearch" placeholder="Tìm tên thư mục..." oninput="renderRepos()"></div>
@@ -312,6 +315,26 @@
               <button class="warn" onclick="restoreBk()">Khôi phục Snapshot về File Đích</button>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section class="panel" id="tab-users">
+        <div class="card">
+          <h2>Người dùng &amp; Token (Guest / User)</h2>
+          <p class="sub">Cấp token riêng cho cộng sự/agent: <b>👁 guest</b> chỉ đọc 5 tool trên các profile được chọn; <b>✏️ user</b> 9 tool đọc/ghi file theo cấp <code>RO/RW</code>; Git, pytest, patch, move/delete/restore chỉ admin. Token lưu plaintext trong <code>config.json</code> — bấm 👁 để xem lại hoặc 📋 để copy bất cứ lúc nào. Riêng <b>admin</b> là token <code>MUSE_BRIDGE_TOKEN</code> trong <code>.env</code>.</p>
+          <p class="sub" style="color:var(--rose)">⚠️ <b>Bảo mật:</b> <code>config.json</code> đang chứa token gốc — bất kỳ phần mềm backup/cloud-sync/AV hoặc process nào đọc được file này trên máy đều đọc được toàn bộ token. <code>config.json</code> đã nằm trong <code>.gitignore</code> và bị deny list chặn với mọi tool bridge, nhưng không nên chia sẻ máy/thư mục với người khác.</p>
+          <div class="row" style="margin-top:14px">
+            <div style="width:190px"><input id="uName" placeholder="Tên (vd: Anh review)"></div>
+            <div style="width:180px"><select id="uRole"><option value="guest">👁 Guest (chỉ đọc)</option><option value="user">✏️ User (đọc &amp; ghi file)</option></select></div>
+            <div class="grow"><input id="uProfiles" placeholder="Profiles cho phép (cách nhau dấu phẩy; guest bắt buộc)"></div>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <div style="width:230px"><input id="uExpires" placeholder="Hết hạn ISO (tuỳ chọn: 2026-12-31T23:59:59Z)"></div>
+            <div style="width:150px"><input id="uRate" type="number" placeholder="Rate/phút (tuỳ chọn)"></div>
+            <button class="pri" onclick="createUser()">+ Tạo User</button>
+            <button class="mint" onclick="loadUsers()">↻ Làm mới</button>
+          </div>
+          <div class="tbl-wrap" style="margin-top:14px"><table><thead><tr><th>Người dùng</th><th>Role</th><th>Token</th><th>Profiles</th><th>Hết hạn</th><th>Rate</th><th>Thao tác</th></tr></thead><tbody id="userTbl"></tbody></table></div>
         </div>
       </section>
     </div>
@@ -583,6 +606,10 @@ async function loadState() {
   $('verBadge').textContent = 'v' + s.version;
   $('connBadge').className = 'badge ok'; $('connBadge').innerHTML = '<span class="dot"></span> Đang kết nối';
   $('loginCard').classList.add('hidden'); $('copyTokBtn').classList.remove('hidden'); $('changeTokBtn').classList.remove('hidden'); $('appBody').classList.remove('hidden');
+  document.querySelectorAll('.tab-btn[data-admin-only], .admin-only').forEach(el => el.classList.toggle('hidden', !s.is_admin));
+  $('guestBanner').classList.toggle('hidden', Boolean(s.is_admin));
+  $('guestProfGrid').classList.toggle('hidden', Boolean(s.is_admin));
+  if (!s.is_admin) { renderGuest(s); switchTab('repos'); return; }
 
   $('domainInput').value = s.tailscale_domain;
   $('mcpUrl').textContent = 'https://' + s.tailscale_domain + '/mcp';
@@ -619,6 +646,54 @@ async function saveSandbox() {
     toast('Đã cập nhật Sandbox'); await loadState();
   } catch (e) { toast(e.message, true); }
 }
+let USERS = [];
+function maskTok(t) { t = String(t || ''); return t.length > 16 ? t.slice(0, 9) + '…' + t.slice(-6) : t; }
+async function loadUsers() {
+  const d = await api('/ui/api/users'); USERS = d.users || []; renderUsers();
+}
+function renderUsers() {
+  $('userTbl').innerHTML = USERS.map((u, i) => `<tr>
+    <td><b>${esc(u.name)}</b><br><span class="sub">${esc(u.id)}</span></td>
+    <td><span class="pill-tag ${u.role === 'guest' ? '' : 't-ok'}">${esc(u.role)}</span>${u.enabled ? '' : ' <span class="pill-tag t-bad">paused</span>'}</td>
+    <td><code id="ut${i}">${esc(maskTok(u.token))}</code><br><button class="sm" onclick="revealUserTok(${i})">👁 Xem</button> <button class="sm" onclick="copyUserTok(${i})">📋 Copy</button></td>
+    <td class="sub">${esc((u.allowed_profiles || []).join(', ') || 'tất cả')}</td>
+    <td class="sub">${esc(u.expires_at || '—')}</td>
+    <td class="sub">${u.rate_limit_per_minute || '—'}</td>
+    <td><button class="sm" onclick="rotateUser(${i})" title="Xoay token">🔑</button>
+        <button class="sm" onclick="toggleUser(${i})" title="${u.enabled ? 'Tạm dừng' : 'Tiếp tục'}">${u.enabled ? '⏸' : '▶'}</button>
+        <button class="sm" onclick="delUser(${i})" title="Xoá">🗑</button></td></tr>`).join('') || '<tr><td colspan="7" class="sub">Chưa có user nào.</td></tr>';
+}
+async function userAction(body) {
+  const d = await api('/ui/api/users', { method: 'POST', body: JSON.stringify(body) });
+  await loadUsers();
+  return d;
+}
+async function createUser() {
+  try {
+    await userAction({
+      action: 'create', name: $('uName').value, role: $('uRole').value,
+      allowed_profiles: $('uProfiles').value.split(',').map(s => s.trim()).filter(Boolean),
+      expires_at: $('uExpires').value.trim() || null,
+      rate_limit_per_minute: $('uRate').value ? +$('uRate').value : null,
+    });
+    $('uName').value = $('uProfiles').value = $('uExpires').value = $('uRate').value = '';
+    toast('Đã tạo user — bấm 👁 hoặc 📋 ở dòng mới để lấy token');
+  } catch (e) { toast(e.message, true); }
+}
+function revealUserTok(i) { $('ut' + i).textContent = USERS[i].token; toast('Token của ' + USERS[i].id); }
+function copyUserTok(i) { navigator.clipboard.writeText(USERS[i].token); toast('Đã copy token của ' + USERS[i].id); }
+async function rotateUser(i) {
+  if (!confirm(`Xoay token cho ${USERS[i].id}? Token cũ hết hiệu lực ngay.`)) return;
+  try { await userAction({ action: 'rotate', id: USERS[i].id }); toast('Đã xoay token'); } catch (e) { toast(e.message, true); }
+}
+async function toggleUser(i) {
+  const u = USERS[i];
+  try { await userAction({ action: 'update', id: u.id, enabled: !u.enabled }); toast((u.enabled ? 'Đã tạm dừng ' : 'Đã bật lại ') + u.id); } catch (e) { toast(e.message, true); }
+}
+async function delUser(i) {
+  if (!confirm(`Xoá user ${USERS[i].id}? Token của họ hết hiệu lực ngay.`)) return;
+  try { await userAction({ action: 'delete', id: USERS[i].id }); toast('Đã xoá user'); } catch (e) { toast(e.message, true); }
+}
 async function loadLogs() {
   const q = new URLSearchParams({ limit: '80', status: $('fStatus').value, tool: $('fTool').value, search: $('fSearch').value });
   const d = await api('/ui/api/logs?' + q), st = d.stats || {}, blocked = (st.denied || 0) + (st.auth_failed || 0) + (st.ip_locked || 0);
@@ -650,12 +725,22 @@ async function killSwitch() {
   if (!confirm('NGẮT Funnel /mcp và xoay token mới?')) return;
   try { const d = await api('/ui/api/kill-switch', { method: 'POST', body: '{"rotate_token":true}' }); if (d.new_token) { localStorage.setItem(LS, d.new_token); $('tokInput').value = d.new_token; } toast('Đã ngắt Funnel /mcp và xoay token mới!'); await loadAll(); } catch (e) { toast(e.message, true); }
 }
+function renderGuest(s) {
+  const role = esc(s.role || 'guest'), uid = esc(s.user_id || '');
+  $('guestBanner').innerHTML = `<h2>Quyền <code>${role}</code>${uid ? ' — <code>' + uid + '</code>' : ''}</h2><p class="sub">${s.role === 'guest'
+    ? 'Chỉ được dùng 5 tool ĐỌC (repo_list, repo_read, repo_grep, repo_read_many, repo_read_binary) trên các đích bên dưới. Tool ngoài quyền trả tool_denied_for_role; Admin API bị chặn (403).'
+    : 'Được dùng 9 tool đọc/ghi file theo cấp RO/RW của từng profile. Git, pytest, patch, move/delete/restore chỉ admin; Admin API bị chặn (403).'}</p>`;
+  $('guestProfGrid').innerHTML = (s.profiles || []).map(p => `<div class="card" style="padding:14px">
+    <b>${esc(p.name || p.id)}</b> <code>@${esc(p.id)}</code><br>
+    <span class="pill-tag">${esc(String(p.mode || 'ro').toUpperCase())}</span> ${p.is_default ? '⭐ mặc định' : ''}</div>`).join('') || '<p class="sub">Không có đích nào được cấp cho bạn.</p>';
+}
 async function loadAll() {
   const curTok = cleanTok(localStorage.getItem(LS) || '');
   if (!curTok) return;
   try {
     await loadState();
-    await Promise.all([loadLogs(), loadBackups()]);
+    if (!STATE?.is_admin) return;
+    await Promise.all([loadLogs(), loadBackups(), loadUsers()]);
   } catch (e) {
     const locked = /429|locked/i.test(e.message || '');
     const lenNote = curTok.length !== 64 ? ` (đang nhập ${curTok.length} ký tự, cần đủ 64 ký tự hex từ .env)` : '';

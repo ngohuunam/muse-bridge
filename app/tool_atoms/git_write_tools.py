@@ -104,6 +104,7 @@ def repo_commit(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_commit")
     try:
         repo_root = sb.resolve_repo_root(repo, mode="write")
         clean_message = _validate_message(message)
@@ -171,6 +172,7 @@ def repo_push(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_push")
     try:
         repo_root = sb.resolve_repo_root(repo, mode="write")
         clean_remote = _validate_name(remote, "invalid_remote", "remote")

@@ -2,6 +2,60 @@
 
 Mọi thay đổi quan trọng của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.6.0] - 2026-11-20
+
+### Added — Multi-User & Guest Access
+
+- **`app/auth_atoms/user_store.py`** (187 dòng): mô hình danh tính nhiều user.
+  - `READ_TOOLS` — 7 tool đọc mà role `guest` được phép (`repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_read_many`, `repo_read_binary`).
+  - `ADMIN_API_PATHS` + `is_admin_api_path(path)` — toàn bộ `/api/admin/**` + các path admin dạng `/ui/api/*` (domain, funnel, sandbox, profiles, browse, token/rotate, kill-switch, unlock-ip, logs, backups, users).
+  - `normalize_users(raw)` — dọn schema mảng `users` từ `config.json` (slug id, role `guest|user`, allowlist unique, `expires_at` ISO, `enabled` bool).
+  - `find_user_by_token(self, provided)` — so sánh constant-time (`hmac.compare_digest`) từng token user.
+  - `assert_user_active(user)` — từ chối `user_disabled` / `user_expired`.
+  - `assert_tool_allowed(self, user, tool, target=None, repo=None)` — gate role (guest chỉ 7 tool đọc → `[tool_denied_for_role]`) + allowlist profile (→ `[profile_not_allowed]`), ghi audit `status="denied"` qua `_deny()`. Cho phép `repo_list("@profiles")` với mọi role (chỉ metadata).
+- **`app/admin_atoms/users_admin.py`** (147 dòng): CRUD user qua Admin API — `list_users`, `create_user` (id slug từ name, chặn `duplicate_user`, role `admin` bị cấm vì admin chỉ là token `.env`, guest bắt buộc có allowlist), `rotate_user_token`, `update_user` (name/profiles/expiry/rate/enabled), `delete_user`; token sinh `mb_<g|u>_<secrets.token_hex(16)>`, lưu **plaintext** vào `config.json` qua `save_settings_to_disk` (owner xem lại mọi lúc theo yêu cầu, không dùng cơ chế "hiện 1 lần").
+
+### Changed
+
+- **`app/auth_atoms/token_and_rate.py`** (157 → 218 dòng): thêm `resolve_token_identity(self, auth_header)` trả `{ok, reason, user}` (khớp token `.env` → danh tính `owner/admin`, khớp user trong `config.json` → user đó); `verify_bearer_token` viết lại để gọi `resolve_token_identity` (tương thích 100% test cũ); `check_rate_limit(..., limit=None)` nhận override rate theo user; thêm `client_ip_from_scope` + `send_json_error` + `authorize_request(guard, scope, path, headers)` — toàn bộ chuỗi kiểm IP lockout → identity → gate admin (403) → rate limit theo user chuyển vào atom để facade mỏng (A1).
+- **`app/auth.py`** (77 dòng, ≤ 90): thêm `CURRENT_USER` ContextVar (set/reset song song `CURRENT_CLIENT_IP`), middleware gọi `authorize_request`, giữ CORS/OPTIONS; `_attach_atoms()` gắn thêm `resolve_token_identity`, `find_user_by_token`, `assert_tool_allowed` từ đúng module nguồn.
+- **`app/auth_atoms/audit_logger.py`** (74 → 90 dòng): mọi bản ghi JSONL có thêm field `"user"` (id của identity đã resolve, fallback đọc `CURRENT_USER`).
+- **18 tool atoms**: mỗi tool thêm 1 dòng `ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "<tool>", <path|repo>)` ngay đầu hàm (trước khi resolve sandbox); `repo_move` kiểm cả `path` và `new_path`; `repo_write_many` kiểm từng file trong lô (`repo_read_many` được gate gián tiếp qua từng `repo_read` bên trong).
+- **`app/config.py`** (77 dòng): thêm field `users: list[dict]`; **`app/admin_atoms/sandbox_and_backups.py`**: `save_settings_to_disk` ghi thêm mảng `users`.
+- **`app/admin_atoms/ui_routes.py`** (251 → 308 dòng): `_get_state` role-aware — guest/user chỉ nhận `{version, role, is_admin:false, user_id, default_profile, profiles (lọc allowlist, ẩn path đĩa)}`; admin nhận payload cũ + `role`/`is_admin`; routes mới `GET/POST /ui/api/users` (+ alias `/api/admin/users`).
+- **Client bump (cosmetic) 0.4.6 → 0.6.0:** `browser-bridge/manifest.json`, `app/static/muse-bridge.user.js` (`@version` + nhãn dock), `browser-bridge/content.js` (nhãn dock), README/SPEC (mô tả bản hiện hành). Hợp đồng endpoint không đổi — chỉ đồng bộ số phiên bản với server.
+- **`docs/AGENT-SKILL.md`** (agent prompt kết nối lần đầu + agent đã từng kết nối): thêm bước nhận diện role trong Handshake, giải thích các mã lỗi quyền và hết hạn, phân biệt phần REST đã kiểm chứng local với phần MCP/UI chưa kiểm chứng trực tiếp. §6 ghi nhận tray đã build lại và cách đối chiếu version qua log build và `/healthz`.
+- **Tài liệu hướng dẫn đầy đủ (mới):** `docs/HUMAN-GUIDE.md` (12 mục cho người vận hành: cài đặt, tray/Funnel, tour 5 tab UI, Multi-Profile, Users/Guest, kết nối 6 nền tảng agent, audit/backup, troubleshooting 14 tình huống, checklist an toàn) và `docs/AGENT-GUIDE.md` (11 mục cho AI agent: 3 phương thức kết nối, role tự nhận biết, hợp đồng đầy đủ 18 tool, routing `@profiles`, workflow sửa/kiểm/commit, giới hạn & bảo mật, 22 mã lỗi + hành động, giao thức `bridge-call`, quy tắc vàng, smoke test, checklist báo xong). README gốc + `AGENT-SKILL.md` thêm liên kết tới 2 tài liệu này.
+- **`app/static/index.html`**: tab **👥 Người dùng & Token** (tạo guest/user, bảng token có 👁 Xem / 📋 Copy bất kỳ lúc nào, rotate/pause/delete, expiry, rate); UI degradation cho guest (ẩn 4 tab admin, banner quyền + danh sách profile được cấp, không gọi `/logs` `/backups` `/users`).
+
+### Security
+
+- **Hardening trước phát hành (2026-11-21):** `ntfs_and_roots.resolve_safe_path` kiểm membership trên đích canonical sau `Path.resolve`, chọn root sâu nhất (root trùng phải cùng cho phép), kiểm pause/mode và guest scope rỗng. `user_store.assert_tool_allowed` chỉ kiểm role, không đoán profile từ input. Guest có 5 tool đọc, user thêm 4 tool ghi file (9); Git, pytest, patch, move/delete/restore chỉ admin do không có cách ly OS. Chặn non-admin đọc logs/backups/trash, ghi thư mục cài bridge và dùng file nhiều hard link.
+- **Metadata:** `list_profiles`/`visible_default_profile` lọc scope và bỏ path cấu hình cho non-admin; `/ui/api/state` không sửa profiles cho caller non-admin; OpenAPI công khai không chứa profile live; skill có token chỉ hiện scope. README/SPEC, human/agent guides, skill và thông báo UI đồng bộ ma trận guest 5/user 9/admin 18. Admin và code được admin chạy là trust boundary, không tuyên bố OS sandbox.
+- **Final closure:** non-admin `repo_grep` chỉ nhận file đã authorize, không đưa directory chưa lọc cho rg và không trả stderr thô; giới hạn argument 24.000 ký tự với `[search_scope_too_large]`. Resolve kiểm scope trước lỗi tồn tại file; `save_settings_to_disk` giữ `logs_dir` sau restart.
+- **Regression:** absolute/bare/colon/traversal/resolved-link, nested profile, atomic batch denial, scope rỗng, metadata, state/OpenAPI/skill, internal storage/install và MCP tool errors. `python -m pytest -v`: **68/68 passed**, **24.01s**, 0 skipped (2026-11-21). Các nghiệm thu live 2026-11-20 phía dưới là lịch sử, chưa restart/check live bản vá mới.
+- **Docs audit:** không đổi `requirements.txt` vì không thêm dependency; architecture/routing/rule files đồng bộ với bản vá. Không sửa/bỏ qua hook; đã báo biến môi trường bypass có sẵn.
+- **Giới hạn công cụ kiểm docs:** `check_docs_sync.py --all` đọc diff chưa stage để xác minh nội dung CHANGELOG, nên báo false-negative sau khi stage toàn bộ. Đã kiểm `--all` trước stage và chế độ staged sau stage; không sửa checker/hook hoặc bật bypass.
+
+- **Fail-closed `expires_at` (bản vá sau khi tự đánh giá):** `user_store.assert_user_active` trả `invalid_expires_at` khi `expires_at` không parse được ISO-8601 (trước đó bỏ qua → coi như còn hạn vĩnh viễn — fail-open); `users_admin._parse_expiry` chặn ngay dữ liệu sai ở `create_user`/`update_user` với `[invalid_user]`; middleware trả `401 {"error":"auth_failed","detail":"invalid_expires_at"}` và audit ghi reason tương ứng. Thêm test `test_resolve_token_identity_rejects_invalid_expiry` + `test_users_admin_rejects_invalid_expires_at`.
+- **Cảnh báo plaintext trên UI:** tab 👥 hiển thị cảnh báo `config.json` chứa token gốc (rủi ro backup/cloud-sync/AV đọc được file) — ghi nhận đây là tradeoff đã chốt của owner, giảm thiểu bằng `.gitignore` + deny list.
+- **Chặn leo thang qua `config.json`:** file này giờ chứa token plaintext của mọi user nên được thêm vào `_DENIED_FILE_PATTERNS` + `_GIT_EXCLUDE_PATTERNS` của `deny_policy.py` — mọi tool bridge bị chặn **đọc lẫn ghi** (`[denied_path]`), chặn 2 kịch bản: agent đọc token của user khác, và agent sửa `read_roots`/`write_roots` chờ server restart. Owner vẫn mở file trực tiếp bằng editor; Admin API ghi config server-side không qua sandbox.
+- **Admin API tách khỏi token agent:** trước đây bất kỳ ai cầm token đều gọi được `/ui/api/admin/*` (rotate token, kill switch, duyệt ổ đĩa). Nay role != `admin` nhận `403 {"error":"admin_required"}` — token guest/user dùng chung định dạng Bearer với connector MCP/REST nhưng không chạm được cấu hình.
+- **Rate limit đúng per-user:** khắc phục lỗi cũ `check_rate_limit("default")` dùng một bucket chung cho toàn server (SPEC ghi "60/phút/token" nhưng thực tế toàn cục) — nay bucket theo `user.id`, guest có thể đặt rate riêng thấp hơn.
+
+### Tests
+
+- **`tests/test_user_atoms.py`** (mới, 22 test): identity resolve (owner/env, user, expired/disabled, backward-compat `verify_bearer_token`), role gate (guest read-only, user/admin đủ tool, allowlist profile kể cả relative-path theo default profile), `is_admin_api_path`, rate limit per-user override, `normalize_users`, audit field `user`, CRUD users (roundtrip persit `config.json`, duplicate, validate role/profile), middleware E2E qua `TestClient` (403 admin gate, state role-aware cho guest, REST read OK/write denied `[tool_denied_for_role]`, profile ngoài allowlist `[profile_not_allowed]`, users CRUD admin-only, audit ghi `user`).
+- **`tests/test_sandbox_atoms.py`**: thêm test deny `config.json` (read/write/delete + git exclude pathspec).
+- **`tests/test_user_atoms.py`**: thêm test hồi quy `test_repo_read_many_blocks_outside_allowlist` — guest bị giới hạn profile gọi `repo_read_many` nhận lỗi riêng từng file `[profile_not_allowed]`, không lộ nội dung (khoá hành vi phụ thuộc gate bên trong `repo_read`).
+- **`tests/test_atomic_architecture.py`**: thêm 2 Atom mới vào `ATOM_MODULES` (23 atom, 18 tool).
+
+### Verified
+
+- `pytest`: **62/62 passed**, 0 skipped.
+- **Live E2E `127.0.0.1:8931` (2026-11-20 10:53, admin token thật):** tạo guest `tmp-live-check` → guest `/ui/api/logs` `403 admin_required`; `repo_list @profiles` `200`; `repo_write` `400 [tool_denied_for_role]`; `repo_read @muse-bridge/README.md` `400 [profile_not_allowed]`; `/ui/api/state` = `role=guest, is_admin=false, profiles=[nh-router]`; xoá guest → count 0. Audit `calls.jsonl` ghi đúng `user` cho cả 6 dòng. `/healthz` live = `{"version":"0.6.0","tools":18}`.
+- **Tray rebuild:** `build_tray.cmd` → `src_tray/Version.g.cs` + `MuseBridgeTray.exe` `BuildInfo.Version=0.6.0` (`24576` bytes; exe cũ `24576` bytes lưu `.old`), khởi động lại 1 instance (đã dọn 2 tray trùng và server cũ v0.4.3 trước đó). `check_atomic_arch.py`: `ATOMIC_ARCHITECTURE_GUARD_OK` — facade `auth.py` 77/90, các Atom mới `user_store.py` 187/220 & `users_admin.py` 147/220.
+
 ## [0.5.0] - 2026-11-20
 
 ### Added
@@ -14,6 +68,7 @@ Mọi thay đổi quan trọng của dự án được ghi nhận tại đây th
 ### Changed
 - `app/main.py`: import + đăng ký 6 tool mới, thêm vào `__all__` (110 → 122 dòng, vẫn ≤ 140).
 - Docs đồng bộ: `README.md`, `SPEC.md` (§3.6), `docs/AGENT-SKILL.md` (Bước 3d), `AGENTS.md` + 4 file rule sync, `docs/ATOMIC-ARCHITECTURE-GUIDE.md`.
+- **Quy tắc quyền commit/push (chủ máy đặt 2026-11-20):** ghi vào `docs/AGENT-SKILL.md` Bước 3c + mục ⭐ — mọi agent KHÔNG tự ý `repo_commit`/`repo_push`; chỉ chạy khi chủ máy ra lệnh trực tiếp hoặc đã hỏi ý kiến và được đồng ý; agent chuẩn bị sẵn thay đổi + test + diff + message đề xuất rồi chờ lệnh.
 - `docs/AGENT-SKILL.md`: tích hợp mục **⭐ CẬP NHẬT BẢN MỚI** ngay đầu file — bảng thay đổi theo phiên bản (0.4.2/0.4.3/0.5.0) + thói quen cần đổi cho agent đã từng kết nối, dùng chung một file/prompt duy nhất với agent mới; sửa luôn dòng version đầu file (0.4.0 → 0.5.0) và mục Đã verify (18 tools, 39/39 pytest).
 
 ### Verified

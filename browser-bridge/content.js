@@ -851,7 +851,7 @@
 
     dock.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <strong style="font-size:12px">🔌 Muse Bridge <span style="color:#64748b;font-weight:500">v0.4.6</span></strong>
+        <strong style="font-size:12px">🔌 Muse Bridge <span style="color:#64748b;font-weight:500">v0.6.0</span></strong>
         <div style="display:flex;align-items:center;gap:6px">
           <button id="mb-ext-quick" type="button" style="display:none;background:#16a34a;color:#fff;border:none;border-radius:6px;padding:3px 9px;cursor:pointer;font-weight:600;font-size:11px">▶ Chạy lệnh cuối</button>
           <button id="mb-ext-tog" type="button" style="border:1px solid #cbd5e1;background:#f8fafc;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:11px">Mở</button>

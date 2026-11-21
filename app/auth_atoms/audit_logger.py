@@ -18,12 +18,25 @@ def _resolve_ip(explicit_ip: str | None) -> str:
         return "127.0.0.1"
 
 
+def _resolve_user(explicit_user: str | None) -> str | None:
+    if explicit_user:
+        return explicit_user
+    try:
+        from app.auth import CURRENT_USER
+
+        current = CURRENT_USER.get()
+        return str(current.get("id")) if current else None
+    except Exception:
+        return None
+
+
 def log_tool_call(
     self: Any,
     *,
     tool: str,
     status: str,
     ip: str | None = None,
+    user: str | None = None,
     repo: str | None = None,
     path: str | None = None,
     size_bytes: int = 0,
@@ -36,6 +49,7 @@ def log_tool_call(
     record: dict[str, Any] = {
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "ip": _resolve_ip(ip),
+        "user": _resolve_user(user),
         "tool": tool,
         "repo": repo,
         "path": path,
@@ -62,13 +76,15 @@ def log_auth_event(
     ip: str,
     status: str,
     reason: str,
+    user: str | None = None,
     duration_ms: float = 0.0,
 ) -> dict[str, Any]:
-    """Ghi sự kiện auth_failed / ip_locked / rate_limited vào logs/calls.jsonl."""
+    """Ghi sự kiện auth_failed / ip_locked / rate_limited / admin_required vào logs/calls.jsonl."""
     return self.log_tool_call(
         tool="auth",
         status=status,
         ip=ip,
+        user=user,
         reason=reason,
         duration_ms=duration_ms,
     )

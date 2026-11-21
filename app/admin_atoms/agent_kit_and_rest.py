@@ -137,18 +137,15 @@ def build_openapi_spec() -> dict[str, Any]:
     """Sinh schema OpenAPI 3.1.0 cho ChatGPT Custom GPT Actions & HTTP Agents."""
     import app.config as _cfg_mod
     import app.main as _main_mod
-    import app.sandbox as _sb_mod
 
     cfg = _cfg_mod.settings
-    profiles = _sb_mod.sandbox.list_profiles()
-    profile_hint = ", ".join(f"@{p['id']} ({p['mode']})" for p in profiles) or "none"
 
     paths: dict[str, Any] = {
         "/tools": {
             "post": {
                 "operationId": "dispatchTool",
                 "summary": "Gọi bất kỳ tool nào trong 18 tools của muse-bridge",
-                "description": f"Profiles đang bật: {profile_hint}. Default: @{cfg.default_profile}.",
+                "description": "Gọi repo_list với path=@profiles để xem các đích được cấp.",
                 "requestBody": {
                     "required": True,
                     "content": {
@@ -185,7 +182,7 @@ def build_openapi_spec() -> dict[str, Any]:
             "post": {
                 "operationId": name,
                 "summary": (inspect.getdoc(fn) or name).splitlines()[0],
-                "description": f"Active profiles: {profile_hint}. Default: @{cfg.default_profile}.",
+                "description": "Tool access depends on the bearer token and profile permissions.",
                 "requestBody": {
                     "required": bool(required),
                     "content": {
@@ -203,7 +200,7 @@ def build_openapi_spec() -> dict[str, Any]:
         "info": {
             "title": "Muse Bridge Universal Tool API",
             "version": _cfg_mod.VERSION,
-            "description": f"Secure sandboxed workspace bridge. Active profiles: {profile_hint}.",
+            "description": "Workspace bridge. Active profile metadata requires authentication.",
         },
         "servers": [
             {"url": f"https://{cfg.tailscale_domain}/ui/api", "description": "Tailscale Funnel HTTPS"},
@@ -228,16 +225,18 @@ def build_agent_skill_markdown() -> str:
     skill_file = BASE_DIR / "docs" / "AGENT-SKILL.md"
     base_md = skill_file.read_text(encoding="utf-8") if skill_file.is_file() else "# Muse Bridge Skill\n"
     profiles = _sb_mod.sandbox.list_profiles()
+    default = _sb_mod.sandbox.visible_default_profile()
     lines = [
         "\n\n---\n\n## Trạng Thái Live Trên Máy Hiện Tại",
-        f"- **Default Profile:** `@{cfg.default_profile}`",
+        f"- **Default Profile:** {f'`@{default}`' if default else 'Không có trong scope'}",
         f"- **REST Endpoint:** `https://{cfg.tailscale_domain}/ui/api/tools`",
         f"- **MCP Endpoint:** `https://{cfg.tailscale_domain}/mcp`",
         f"- **OpenAPI Schema:** `https://{cfg.tailscale_domain}/ui/api/openapi.json`",
         "- **Các `@profiles` đang bật:**",
     ]
     for p in profiles:
-        lines.append(f"  - `@{p['id']}` ({str(p.get('mode', 'rw')).upper()}) -> `{p['path']}`")
+        path_hint = f" -> `{p['path']}`" if "path" in p else ""
+        lines.append(f"  - `@{p['id']}` ({str(p.get('mode', 'rw')).upper()}){path_hint}")
     if not profiles:
         lines.append("  - *(Chưa có profile nào đang bật)*")
     return base_md.rstrip() + "\n" + "\n".join(lines) + "\n"

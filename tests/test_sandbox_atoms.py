@@ -252,3 +252,21 @@ def test_profile_mode_levels_read_rw_rwd(tmp_path: Path) -> None:
     sb_rwd = make("rwd")
     for mode in ("read", "write", "delete"):
         assert sb_rwd.resolve_safe_path(str(target), mode=mode, must_exist=True) == target.resolve()
+
+
+def test_deny_policy_blocks_config_json_read_write_and_git(sb: PathSandbox, tmp_path: Path) -> None:
+    """v0.6.0: config.json chứa token plaintext của users — phải bị chặn đọc & ghi qua bridge."""
+    write_repo = Path(sb.settings.write_roots[0])
+    (write_repo / "config.json").write_text("{}", encoding="utf-8")
+
+    for mode in ("read", "write", "delete"):
+        with pytest.raises(SandboxError) as exc:
+            sb.resolve_safe_path(str(write_repo / "config.json"), mode=mode, must_exist=(mode == "read"))
+        assert exc.value.code == "denied_path"
+    # Ở bất kỳ repo nào trong allowlist cũng bị chặn
+    with pytest.raises(SandboxError) as exc2:
+        sb.resolve_safe_path(str(tmp_path / "code" / "other" / "config.json"), mode="read")
+    assert exc2.value.code == "denied_path"
+    # git exclude pathspecs phải loại config.json
+    specs = sb.build_git_exclude_pathspecs()
+    assert any("config.json" in s for s in specs)

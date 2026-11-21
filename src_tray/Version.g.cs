@@ -5,6 +5,6 @@ namespace MuseBridgeTray
 {
     internal static class BuildInfo
     {
-        public const string Version = "0.4.2";
+        public const string Version = "0.6.0";
     }
 }

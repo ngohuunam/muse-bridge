@@ -21,11 +21,13 @@ def save_settings_to_disk(cfg: BridgeSettings, config_path: Path | None = None) 
     data = {
         "host": cfg.host,
         "port": int(cfg.port),
+        "logs_dir": str(cfg.logs_dir),
         "read_roots": list(cfg.read_roots),
         "write_roots": list(cfg.write_roots),
         "denied_repos": list(cfg.denied_repos),
         "default_profile": cfg.default_profile,
         "profiles": [dict(p) for p in cfg.profiles],
+        "users": [dict(u) for u in getattr(cfg, "users", [])],
         "tailscale_domain": cfg.tailscale_domain,
         "allowed_hosts": list(cfg.allowed_hosts),
         "rate_limit_per_minute": int(cfg.rate_limit_per_minute),

@@ -32,6 +32,7 @@ def _attach_atoms() -> None:
                 "resolve_safe_path",
                 "resolve_repo_root",
                 "list_profiles",
+                "visible_default_profile",
                 "resolve_profile_or_path",
             ),
         ),

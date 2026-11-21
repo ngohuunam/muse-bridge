@@ -21,19 +21,20 @@ def repo_list(path: str = "D:/Code", depth: int = 1) -> dict[str, Any]:
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_list")
     clamped_depth = max(1, min(int(depth), 4))
 
     if str(path).strip().lower() in ("@profiles", "profiles"):
         profiles = sb.list_profiles()
         entries = [
-            {"name": p["id"], "path": p["path"], "type": "profile", "mode": p["mode"], "is_default": p["is_default"]}
+            {"name": p["id"], "path": p.get("path", "@" + p["id"]), "type": "profile", "mode": p["mode"], "is_default": p["is_default"]}
             for p in profiles
         ]
         ag.log_tool_call(tool="repo_list", status="ok", path="@profiles", duration_ms=(time.perf_counter() - t0) * 1000)
         return {
             "path": "@profiles",
             "depth": 1,
-            "default_profile": sb.settings.default_profile,
+            "default_profile": sb.visible_default_profile(),
             "profiles": profiles,
             "entries": entries,
             "total_listed": len(entries),
@@ -99,7 +100,7 @@ def repo_list(path: str = "D:/Code", depth: int = 1) -> dict[str, Any]:
     return {
         "path": str(root).replace("\\", "/"),
         "depth": clamped_depth,
-        "default_profile": sb.settings.default_profile,
+        "default_profile": sb.visible_default_profile(),
         "profiles": sb.list_profiles(),
         "entries": entries,
         "total_listed": len(entries),
@@ -112,6 +113,7 @@ def repo_read(path: str, offset: int = 1, limit: int = 400) -> dict[str, Any]:
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_read")
 
     try:
         resolved = sb.resolve_safe_path(path, mode="read", must_exist=True)

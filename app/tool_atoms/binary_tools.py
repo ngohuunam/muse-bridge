@@ -34,6 +34,7 @@ def repo_read_binary(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_read_binary")
     try:
         resolved = sb.resolve_safe_path(path, mode="read", must_exist=True)
     except SandboxError as exc:
@@ -80,6 +81,7 @@ def repo_write_binary(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_write_binary")
     try:
         data = base64.b64decode(str(data_base64), validate=True)
     except (binascii.Error, ValueError) as exc:

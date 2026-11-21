@@ -20,6 +20,7 @@ def repo_write(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_write")
 
     try:
         resolved = sb.resolve_safe_path(path, mode="write", must_exist=False)
@@ -65,6 +66,7 @@ def repo_replace(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_replace")
 
     try:
         resolved = sb.resolve_safe_path(path, mode="write", must_exist=True)
@@ -173,6 +175,7 @@ def repo_patch(diff: str, repo: str = "smart-ai-router") -> dict[str, Any]:
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_patch")
 
     try:
         repo_root = sb.resolve_repo_root(repo, mode="write")

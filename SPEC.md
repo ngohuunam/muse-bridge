@@ -1,9 +1,9 @@
 # SPEC — Đặc Tả Kỹ Thuật & Hợp Đồng Bảo Mật (`muse-bridge`)
 
-- **Phiên bản:** 0.5.0
-- **Cập nhật:** 2026-11-18
+- **Phiên bản:** 0.6.0
+- **Cập nhật:** 2026-11-21
 - **Giao thức:** MCP Streamable HTTP (`stateless_http=True`, `json_response=True`, protocol `2025-06-18`) trên `mcp==1.26.0` + REST/OpenAPI HTTP Bridge (`CORS` + `Private-Network-Access`)
-- **Kiến trúc:** Atomic Architecture — `server.py` (≤ 35 dòng) + 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) + 16 Atom Modules (`≤ 400` dòng/file)
+- **Kiến trúc:** Atomic Architecture — `server.py` (≤ 35 dòng) + 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) + 23 Atom Modules (`≤ 400` dòng/file)
 
 ---
 
@@ -49,41 +49,43 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 
 ---
 
-## 2. Hợp Đồng 4 Thin Facades, Entrypoint & 11 Atom Modules
+## 2. Hợp Đồng 4 Thin Facades, Entrypoint & 23 Atom Modules
 
 ### 2.1. Entrypoint & 4 Thin Facades (Rule A1)
 | File | Vai trò | Số dòng thực / Trần | Biểu tượng xuất (`__all__`) |
 |---|---|---|---|
 | `server.py` | Nạp `.env`, chạy `uvicorn.run("app.main:app", host=settings.host, port=settings.port)` | 23 / ≤ 35 | `main` |
-| `app/config.py` | `VERSION = "0.4.0"`, `BridgeSettings`, `load_dotenv_file()`, singleton `settings` | 76 / ≤ 90 | `VERSION`, `BASE_DIR`, `BridgeSettings`, `load_dotenv_file`, `settings` |
+| `app/config.py` | `VERSION = "0.6.0"`, `BridgeSettings` (kèm mảng `users`), `load_dotenv_file()`, singleton `settings` | 77 / ≤ 90 | `VERSION`, `BASE_DIR`, `BridgeSettings`, `load_dotenv_file`, `settings` |
 | `app/sandbox.py` | `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, re-export `SandboxError` | 72 / ≤ 100 | `PathSandbox`, `SandboxError`, `sandbox` |
-| `app/auth.py` | `CURRENT_CLIENT_IP`, `BridgeAuthGuard`, `BridgeAuthMiddleware` (+ CORS/OPTIONS), `_attach_atoms()`, singleton `auth_guard` | 88 / ≤ 90 | `CURRENT_CLIENT_IP`, `BridgeAuthGuard`, `BridgeAuthMiddleware`, `auth_guard` |
-| `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz`, gắn 18 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, reusable lifespan, `app` | 102 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_write`, `repo_replace`, `repo_patch`, `repo_test` |
+| `app/auth.py` | `CURRENT_CLIENT_IP`, `CURRENT_USER`, `BridgeAuthGuard`, `BridgeAuthMiddleware` (CORS/OPTIONS + gọi `authorize_request`), `_attach_atoms()`, singleton `auth_guard` | 77 / ≤ 90 | `CURRENT_CLIENT_IP`, `CURRENT_USER`, `BridgeAuthGuard`, `BridgeAuthMiddleware`, `auth_guard` |
+| `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz`, gắn 18 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, reusable lifespan, `app` | 125 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_write`, `repo_replace`, `repo_patch`, `repo_test` |
 
-### 2.2. 11 Atom Modules (Rules A2–A6)
+### 2.2. 23 Atom Modules (Rules A2–A6)
 | Atom Module | Số dòng thực / Trần | Hàm & Hợp đồng |
 |---|---|---|
-| `app/sandbox_atoms/ntfs_and_roots.py` | 231 / ≤ 250 | `SandboxError`, `validate_raw_path`, `is_denied_repo`, `check_read_root`, `check_write_root`, `resolve_safe_path`, `resolve_repo_root`, `list_profiles`, `resolve_profile_or_path` |
-| `app/sandbox_atoms/deny_policy.py` | 97 / ≤ 220 | `is_denied_path(self, resolved_path)`, `is_git_write_forbidden(self, resolved_path)`, `is_git_read_forbidden(self, resolved_path)`, `build_git_exclude_pathspecs(self)` |
+| `app/sandbox_atoms/ntfs_and_roots.py` | 306 / ≤ 250 | `SandboxError`, `validate_raw_path`, `is_denied_repo`, `check_read_root`, `check_write_root`, `resolve_safe_path`, `resolve_repo_root`, `list_profiles`, `resolve_profile_or_path` |
+| `app/sandbox_atoms/deny_policy.py` | 99 / ≤ 220 | `is_denied_path(self, resolved_path)` (deny list có `config.json` từ v0.6.0), `is_git_write_forbidden(self, resolved_path)`, `is_git_read_forbidden(self, resolved_path)`, `build_git_exclude_pathspecs(self)` |
 | `app/sandbox_atoms/diff_validator.py` | 70 / ≤ 200 | `extract_diff_paths(self, diff_text)`, `validate_unified_diff(self, diff_text, repo_root)` |
 | `app/sandbox_atoms/atomic_io_and_backup.py` | 133 / ≤ 250 | `compute_file_meta(self, path)`, `detect_newline(self, raw_bytes)`, `create_backup_snapshot(self, path)`, `prune_backups(self)`, `atomic_write_text(self, path, content, expected_sha256=None, create_backup=True)` |
-| `app/auth_atoms/token_and_rate.py` | 157 / ≤ 220 | `PUBLIC_PATHS`, `CORS_HEADERS`, `wrap_cors_send`, `send_cors_preflight`, `extract_client_ip(self, headers, client_host=None)`, `verify_bearer_token(self, auth_header)`, `is_ip_locked(self, ip, now=None)`, `record_auth_failure(self, ip, now=None)`, `clear_auth_failures(self, ip)`, `check_rate_limit(self, token_key="default", now=None)` |
-| `app/auth_atoms/audit_logger.py` | 74 / ≤ 180 | `log_tool_call(self, *, tool, status, ip=None, repo=None, path=None, size_bytes=0, sha256_before=None, sha256_after=None, reason=None, duration_ms=0.0)`, `log_auth_event(self, *, ip, status, reason, duration_ms=0.0)` |
-| `app/tool_atoms/read_fs_tools.py` | 176 / ≤ 240 | `repo_list`, `repo_read` |
-| `app/tool_atoms/search_tools.py` | 127 / ≤ 220 | `repo_grep` |
-| `app/tool_atoms/git_read_tools.py` | 149 / ≤ 220 | `repo_status`, `repo_diff` |
-| `app/tool_atoms/write_tools.py` | 249 / ≤ 320 | `repo_write`, `repo_replace` (`old`/`new`, `edits`, fallback `content` + backtick recovery), `repo_patch` (`-c core.autocrlf=false`, `--ignore-space-change`, `--recount`, giữ nguyên `CRLF`/`LF` gốc) |
-| `app/tool_atoms/exec_tools.py` | 139 / ≤ 220 | `repo_test` |
-| `app/tool_atoms/delete_tools.py` | 147 / ≤ 220 | `repo_delete` (move → `logs/trash/`, chặn root/profile, `recursive`, `expected_sha256`) |
-| `app/tool_atoms/git_write_tools.py` | 207 / ≤ 220 | `repo_commit`, `repo_push` (git subprocess, mode `write`, deny list khi stage, env sạch) |
-| `app/tool_atoms/move_tools.py` | 183 / ≤ 220 | `repo_move`, `repo_restore` (di chuyển trong write_roots, khôi phục từ `logs/trash/`) |
-| `app/tool_atoms/batch_tools.py` | 120 / ≤ 220 | `repo_read_many`, `repo_write_many` (≤ 20 file/lần gọi, tiền kiểm sha toàn lô) |
-| `app/tool_atoms/binary_tools.py` | 152 / ≤ 220 | `repo_read_binary`, `repo_write_binary` (chunk base64 ≤ 45 KB, sha256 toàn file) |
+| `app/auth_atoms/token_and_rate.py` | 218 / ≤ 220 | `PUBLIC_PATHS`, `CORS_HEADERS`, `wrap_cors_send`, `send_cors_preflight`, `client_ip_from_scope`, `send_json_error`, `authorize_request(self|guard, scope, path, headers)`, `extract_client_ip(self, headers, client_host=None)`, `verify_bearer_token(self, auth_header)`, `resolve_token_identity(self, auth_header)`, `is_ip_locked(self, ip, now=None)`, `record_auth_failure(self, ip, now=None)`, `clear_auth_failures(self, ip)`, `check_rate_limit(self, token_key="default", now=None, limit=None)` |
+| `app/auth_atoms/audit_logger.py` | 90 / ≤ 180 | `log_tool_call(self, *, tool, status, ip=None, user=None, repo=None, path=None, size_bytes=0, sha256_before=None, sha256_after=None, reason=None, duration_ms=0.0)` (field `user` từ v0.6.0), `log_auth_event(self, *, ip, status, reason, user=None, duration_ms=0.0)` |
+| `app/auth_atoms/user_store.py` | 151 / ≤ 220 | `READ_TOOLS` (5 tool đọc guest), `ADMIN_API_PATHS`, `is_admin_api_path(path)`, `slugify_id(raw)`, `owner_identity()`, `normalize_users(raw)`, `find_user_by_token(self, provided)`, `assert_user_active(user, now=None)`, `profile_allowed(user, profile_id)`, `assert_tool_allowed(self, user, tool)` |
+| `app/tool_atoms/read_fs_tools.py` | 178 / ≤ 240 | `repo_list`, `repo_read` (mỗi tool 1 dòng `assert_tool_allowed` từ v0.6.0) |
+| `app/tool_atoms/search_tools.py` | 162 / ≤ 220 | `repo_grep` |
+| `app/tool_atoms/git_read_tools.py` | 151 / ≤ 220 | `repo_status`, `repo_diff` |
+| `app/tool_atoms/write_tools.py` | 252 / ≤ 320 | `repo_write`, `repo_replace` (`old`/`new`, `edits`, fallback `content` + backtick recovery), `repo_patch` (`-c core.autocrlf=false`, `--ignore-space-change`, `--recount`, giữ nguyên `CRLF`/`LF` gốc) |
+| `app/tool_atoms/exec_tools.py` | 140 / ≤ 220 | `repo_test` |
+| `app/tool_atoms/delete_tools.py` | 148 / ≤ 220 | `repo_delete` (move → `logs/trash/`, chặn root/profile, `recursive`, `expected_sha256`) |
+| `app/tool_atoms/git_write_tools.py` | 211 / ≤ 220 | `repo_commit`, `repo_push` (git subprocess, mode `write`, deny list khi stage, env sạch) |
+| `app/tool_atoms/move_tools.py` | 185 / ≤ 220 | `repo_move`, `repo_restore` (di chuyển trong write_roots, khôi phục từ `logs/trash/`) |
+| `app/tool_atoms/batch_tools.py` | 122 / ≤ 220 | `repo_read_many`, `repo_write_many` (≤ 20 file/lần gọi, tiền kiểm sha toàn lô) |
+| `app/tool_atoms/binary_tools.py` | 154 / ≤ 220 | `repo_read_binary`, `repo_write_binary` (chunk base64 ≤ 45 KB, sha256 toàn file) |
 | `app/admin_atoms/domain_and_funnel.py` | 202 / ≤ 260 | `detect_tailscale_info`, `update_tailscale_domain`, `control_funnel`, `rotate_bridge_token`, `execute_kill_switch` |
-| `app/admin_atoms/sandbox_and_backups.py` | 251 / ≤ 280 | `save_settings_to_disk`, `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs`, `unlock_client_ip`, `list_and_preview_backups`, `restore_backup_file` |
-| `app/admin_atoms/ui_routes.py` | 251 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` chỉ cho loopback trực tiếp, `/favicon.ico -> 204` + gọi `register_agent_kit_routes`) |
-| `app/admin_atoms/profiles_and_browser.py` | 256 / ≤ 280 | `ensure_default_profiles`, `sync_roots_from_profiles`, `upsert_profile`, `toggle_profile_state`, `delete_profile`, `browse_directories` |
-| `app/admin_atoms/agent_kit_and_rest.py` | 231 / ≤ 320 | `execute_rest_tool`, `build_openapi_spec`, `build_agent_skill_markdown`, `build_userscript_js`, `register_agent_kit_routes` |
+| `app/admin_atoms/sandbox_and_backups.py` | 253 / ≤ 280 | `save_settings_to_disk` (ghi thêm mảng `users` từ v0.6.0), `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs`, `unlock_client_ip`, `list_and_preview_backups`, `restore_backup_file` |
+| `app/admin_atoms/ui_routes.py` | 303 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` chỉ cho loopback trực tiếp, `/favicon.ico -> 204`, `_get_state` role-aware + routes `/ui/api/users`, gọi `register_agent_kit_routes`) |
+| `app/admin_atoms/profiles_and_browser.py` | 268 / ≤ 280 | `ensure_default_profiles`, `sync_roots_from_profiles`, `upsert_profile`, `toggle_profile_state`, `delete_profile`, `browse_directories` |
+| `app/admin_atoms/agent_kit_and_rest.py` | 302 / ≤ 320 | `execute_rest_tool`, `build_openapi_spec`, `build_agent_skill_markdown`, `build_userscript_js`, `register_agent_kit_routes` |
+| `app/admin_atoms/users_admin.py` | 160 / ≤ 220 | `list_users(cfg=None)`, `create_user(body, cfg=None)`, `rotate_user_token(user_id, cfg=None)`, `update_user(user_id, body, cfg=None)`, `delete_user(user_id, cfg=None)` (token plaintext lưu `config.json`) |
 
 ---
 
@@ -206,6 +208,13 @@ Mọi output từ tool đều bị giới hạn dung lượng response tối đa
 | `auth_failed` | `auth` (HTTP 401) | Thiếu hoặc sai `Authorization: Bearer <token>` |
 | `rate_limited` | `auth` (HTTP 429) | Vượt quá 60 request/phút |
 | `ip_locked` | `auth` (HTTP 429) | IP bị khoá tạm 60 giây do sai token 5 lần liên tiếp |
+| `admin_required` | `auth` (HTTP 403) | Truy cập Admin API (`/api/admin/**` hoặc path `/ui/api/*` thuộc nhóm admin) nhưng token không thuộc role `admin` |
+| `tool_denied_for_role` | `user_store` | Gọi tool không nằm trong nhóm được phép của role (tool ngoài ma trận guest 5 / user 9 / admin 18) |
+| `profile_not_allowed` | `ntfs_and_roots` | Đích canonical ngoài profile được cấp, hoặc guest có scope rỗng |
+| `search_scope_too_large` | `search_tools` | Danh sách file pre-authorized vượt 24.000 ký tự argument; thu hẹp thư mục tìm kiếm |
+| `user_expired` / `user_disabled` | `auth` (HTTP 401) | Token khớp một user trong `config.json` nhưng đã quá `expires_at` hoặc `enabled=false` |
+| `invalid_expires_at` | `user_store` / `users_admin` (HTTP 401) | `expires_at` không parse được ISO-8601 → **fail-closed** khi xác thực (401); `users_admin` chặn ngay khi tạo/sửa với `[invalid_user]` |
+| `invalid_user` / `duplicate_user` | `users_admin` | Tạo/sửa user không hợp lệ (id/role sai, id trùng, `allowed_profiles` chứa profile không tồn tại) |
 
 ---
 
@@ -213,8 +222,9 @@ Mọi output từ tool đều bị giới hạn dung lượng response tối đa
 
 Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt đối **không** ghi Bearer token hoặc nội dung file):
 ```json
-{"ts":"2026-11-18T10:30:00Z","ip":"127.0.0.1","tool":"repo_replace","repo":"smart-ai-router","path":"D:/Code/smart-ai-router/app/main.py","bytes":1284,"sha256_before":"...","sha256_after":"...","status":"ok","reason":null,"duration_ms":14.2}
+{"ts":"2026-11-18T10:30:00Z","ip":"127.0.0.1","user":"owner","tool":"repo_replace","repo":"smart-ai-router","path":"D:/Code/smart-ai-router/app/main.py","bytes":1284,"sha256_before":"...","sha256_after":"...","status":"ok","reason":null,"duration_ms":14.2}
 ```
+- Từ `v0.6.0`, trường `user` ghi danh tính đã resolve từ Bearer token: `"owner"` (token `.env`), hoặc `id` của user trong `config.json`; `null` nếu sự kiện xảy ra trước khi resolve được danh tính.
 
 ---
 
@@ -236,12 +246,13 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 | `SAI-12` | Ghi nhầm phiên bản SDK là `"MCP 2.0.0"` | Chốt đúng `mcp==1.26.0` (protocol `2025-06-18`) |
 | `SAI-13` | Dán cả dòng/nhiều dòng `.env` (hoặc copy thiếu ký tự) vào `/ui` + `/favicon.ico` + `loadAll()` song song gây tự khoá `127.0.0.1` (`429 ip_locked`) | Hỗ trợ trích dòng `MUSE_BRIDGE_TOKEN=` (cả nội dung nhiều dòng), miễn auth `GET /favicon.ico -> 204`, tuần tự `loadAll()`, chỉ nhúng `data-local-token` khi truy cập trực tiếp từ loopback `127.0.0.1`/`localhost` (tắt `ACAO: *` trên HTML `/` & `/ui`) và hiển thị nút `📋 Copy Token` |
 | `SAI-14` | `repo_patch` trên Windows từ chối unified diff có context (`patch does not apply`) và đổi `LF` sang `CRLF` khi dùng `git apply` | Chuẩn hoá `\n` cuối diff, dùng `git -c core.autocrlf=false apply --ignore-space-change --recount --whitespace=nowarn`, khôi phục kiểu xuống dòng `CRLF`/`LF` gốc trước khi tính `new_sha256` |
+| `SAI-15` | Raw alias gate không kiểm đích canonical và metadata vượt scope | Kiểm membership trên canonical root sâu nhất; pre-authorize đầu vào rg; lọc discovery/state/skill; tool có host-side effects chỉ admin. Hồi quy REST/MCP trong `tests/test_user_atoms.py`. |
 
 ---
 
 ## 7. Trạng Thái Kiểm Chứng Hạ Tầng (Đo 2026-11-18)
 
-- **Test suite:** `33/33 PASSED` (`pytest -v`, `25.50s`, 0 skipped, 0 errors, đã kiểm cả `repo_replace` `content`/backtick, bản vá `SAI-14` & alias REST tool `repo_search` → `repo_grep`).
+- **Test suite:** `68/68 PASSED` (`python -m pytest -v`, `24.01s`, 2026-11-21), 0 skipped/errors. Canonical, roles, metadata kiểm REST/MCP TestClient; chưa kiểm live bản vá mới.
 - **Local HTTP (`127.0.0.1:8931`):** `/healthz` (`200`, `v0.4.0`), `/mcp` (`initialize` `102.64 ms`, `tools/list` `26.27 ms`), `/ui` auto-login loopback (`data-local-token`, `Cache-Control: no-store`, không `ACAO: *`), chặn sandbox & brute-force ghi đủ vào `logs/calls.jsonl`.
 - **Tailscale Funnel & Nghiệm thu ĐỦ 9/9 Tools từ Meta Muse VM (`https://nhn-lenovo.tail2f8d1e.ts.net/mcp`):**
   - `/` → `http://127.0.0.1:8788` giữ nguyên; `/ui` & `/mcp` → `127.0.0.1:8931` (REST `/ui/api/tools/repo_list` `5.3 ms`, OpenAPI `3.1.0` `200 OK`).
@@ -255,7 +266,7 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 ## 8. Đặc Tả Web UI Quản Trị (`/ui`) & Admin API (`v0.2.1`)
 
 - **Truy cập UI:** `GET /` (redirect sang `/ui`) và `GET /ui` nạp HTML từ `app/static/index.html` (Fresh Daylight UI, 4 tab điều hướng `connect`, `repos`, `logs`, `backups`), mở miễn phí khi tải trang HTML shell để truy cập từ `http://127.0.0.1:8931/ui`, Tailscale IP, hoặc Tailscale Funnel `https://<tailscale-domain>/ui`.
-- **Bảo vệ Admin API:** Toàn bộ `/ui/api/*` và `/api/admin/*` đi qua `BridgeAuthMiddleware`, bắt buộc `Authorization: Bearer <MUSE_BRIDGE_TOKEN>` constant-time + brute-force lockout 60s sau 5 lỗi.
+- **Bảo vệ Admin API:** Toàn bộ `/ui/api/*` và `/api/admin/*` đi qua `BridgeAuthMiddleware`, bắt buộc `Authorization: Bearer <MUSE_BRIDGE_TOKEN>` constant-time + brute-force lockout 60s sau 5 lỗi. Từ `v0.6.0`, các path Admin API (toàn bộ `/api/admin/**` và các path `/ui/api/*` liệt kê trong `ADMIN_API_PATHS` của `user_store.py`) **chỉ cho phép role `admin`** — role `user`/`guest` nhận HTTP `403` `{"error": "admin_required"}`; riêng `/ui/api/state` cho mọi role đã đăng nhập nhưng payload lọc theo role.
 - **Endpoints Admin API:**
   - `GET /ui/api/state` (và `/api/admin/state`): Trả cấu hình (`version`, `tailscale_domain`, `allowed_hosts`, `read_roots`, `write_roots`, `denied_repos`, `rate_limit_per_minute`, `max_auth_failures`, `auth_lockout_seconds`, `max_backups`), thông tin Tailscale live (`detect_tailscale_info`), danh sách repo phát hiện (`discovered_repos`), KPI & IP đang bị khoá.
   - `POST /ui/api/domain`: Body `{"domain": str?, "auto_detect": bool?, "extra_hosts": list[str]?}` → cập nhật tên miền Tailscale mới, **cập nhật nóng** `mcp.settings.transport_security.allowed_hosts[:]` ngay trong RAM (không cần restart server), và lưu bền vững vào `config.json`.
@@ -295,9 +306,76 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 - **REST Tool Dispatcher & OpenAPI 3.1.0 (`app/admin_atoms/agent_kit_and_rest.py`):**
   - `POST /ui/api/tools` (alias `POST /api/tools`): nhận `{"tool": "<tên_tool>", "arguments": {...}}` (yêu cầu Bearer token). Hỗ trợ chuẩn hoá `_normalize_tool_and_args(tool_name, arguments)` cho các alias phổ biến từ Web AI (như `repo_search`/`search`/`grep` → `repo_grep`, `list_files`/`ls` → `repo_list`, `read_file`/`cat` → `repo_read`, `edit_file`/`replace` → `repo_replace`, cùng tham số `query`/`regex` → `pattern`, `file_path`/`directory` → `path`, `old_str`/`new_str` → `old`/`new`). Trả `(200, {"ok": True, "tool": ..., "result": ...})`, `(404, {"ok": False, "error": "Unknown tool: ..."})` nếu tool sau chuẩn hoá vẫn không nằm trong 9 tools, hoặc `(400, {"ok": False, "tool": ..., "error": "[code] ..."})` khi bị Sandbox/lỗi tool từ chối.
   - `POST /ui/api/tools/{tool_name}` (alias `POST /api/tools/{tool_name}`): nhận thẳng dict `arguments` (hoặc `{"arguments": {...}}`), chuẩn hoá alias và thực thi cùng pipeline với `/ui/api/tools`.
-  - `GET /ui/api/openapi.json` (alias `GET /openapi.json`): trả về OpenAPI `3.1.0` schema (công khai để ChatGPT Custom GPT Actions / HTTP Agents nhập trực tiếp), gồm servers `https://<tailscale_domain>/ui/api` và `http://127.0.0.1:<port>/ui/api`, `BearerAuth`, endpoint `/tools` và `/tools/{tool_name}` cho đủ 9 tools + danh sách `@profiles` đang bật.
+  - `GET /ui/api/openapi.json` (alias `GET /openapi.json`): trả về OpenAPI `3.1.0` schema (công khai để ChatGPT Custom GPT Actions / HTTP Agents nhập trực tiếp), gồm servers `https://<tailscale_domain>/ui/api` và `http://127.0.0.1:<port>/ui/api`, `BearerAuth`, endpoint `/tools` và `/tools/{tool_name}` cho đủ 18 tools; không tiết lộ profile live qua schema công khai.
   - `GET /ui/api/skill.md` (alias `GET /api/admin/skill.md`, yêu cầu Bearer token): đọc `docs/AGENT-SKILL.md` và chèn bảng trạng thái live (`tailscale_domain`, `default_profile`, `@profiles` đang bật), hỗ trợ `?format=json` trả `{"filename": "SKILL.md", "content": ...}`.
   - `GET /ui/api/userscript.user.js` (alias `GET /api/admin/userscript.user.js`, yêu cầu Bearer token): xuất Tampermonkey Userscript (`GM_xmlhttpRequest` vượt CSP) cho `gemini.google.com`, `aistudio.google.com`, `chatgpt.com`, `claude.ai`, `claude.com`, `chat.deepseek.com`, `grok.com`.
 - **Chrome Extension MV3 (`d:\Code\muse-bridge\browser-bridge\`) & Giao thức `bridge-call`:**
   - Giao thức khối lệnh dành cho web chat không có MCP/HTTP outbound: Agent xuất khối ```` ```bridge-call {"tool": "...", "arguments": {...}} ``` ````.
-  - `background.js` (Service Worker) thực thi `fetch` tới `/ui/api/tools` và `/ui/api/state` (kèm `Authorization: Bearer <token>`) để vượt qua CSP của trang `gemini.google.com` / `chatgpt.com` / `claude.ai` / `claude.com`; `content.js` & `muse-bridge.user.js` (`v0.4.6`) chuẩn hoá smart quotes/zero-width, khôi phục backtick inline `<code>`, tự escape control chars & regex single-backslash không hợp lệ trong JSON (như `\[`, `\]`, `\s`), chuẩn hoá tool/parameter aliases (`TOOL_ALIASES` / `normalizeToolAndArgs`: `repo_search`/`query` → `repo_grep`/`pattern`, hỗ trợ đọc `obj.arguments`/`obj.args` khi suy luận tool), theo dõi `isAiStreaming()` trước khi gắn `.mb-call-bar[data-mb-key]` (tránh giật `scrollHeight` mất auto-scroll khi AI đang stream), tự cuộn `scrollChatToBottom()` loại trừ `isInLeftSidebar()` (`SIDEBAR_SEL` hoặc `rect.right <= window.innerWidth * 0.5`) & `clientWidth <= 380` (tránh cuộn nhầm thanh lịch sử chat bên trái), hỗ trợ DOM selectors của Claude (`.font-user-message`, `.font-claude-message`, `.font-claude-response`, `[data-testid="assistant-message"]`, `fieldset div[contenteditable="true"]`), định danh lượt `turn:a<N>:u<M>` để `Auto-Run` chạy tin nhắn mới & lặp lại lệnh `repo_read` khác lượt mà không chạy lại khi `F5`, và dùng `tryClickSend(composerEl)` cô lập trong `findComposerBox(composerEl)` (ưu tiên nút Send tường minh, sau đó gửi `Enter` và fallback sau `220ms` click nút `<button>` cuối không phải tiện ích như `↵`) khi nút `Stop` biến mất.
+  - `background.js` (Service Worker) thực thi `fetch` tới `/ui/api/tools` và `/ui/api/state` (kèm `Authorization: Bearer <token>`) để vượt qua CSP của trang `gemini.google.com` / `chatgpt.com` / `claude.ai` / `claude.com`; `content.js` & `muse-bridge.user.js` (`v0.6.0`) chuẩn hoá smart quotes/zero-width, khôi phục backtick inline `<code>`, tự escape control chars & regex single-backslash không hợp lệ trong JSON (như `\[`, `\]`, `\s`), chuẩn hoá tool/parameter aliases (`TOOL_ALIASES` / `normalizeToolAndArgs`: `repo_search`/`query` → `repo_grep`/`pattern`, hỗ trợ đọc `obj.arguments`/`obj.args` khi suy luận tool), theo dõi `isAiStreaming()` trước khi gắn `.mb-call-bar[data-mb-key]` (tránh giật `scrollHeight` mất auto-scroll khi AI đang stream), tự cuộn `scrollChatToBottom()` loại trừ `isInLeftSidebar()` (`SIDEBAR_SEL` hoặc `rect.right <= window.innerWidth * 0.5`) & `clientWidth <= 380` (tránh cuộn nhầm thanh lịch sử chat bên trái), hỗ trợ DOM selectors của Claude (`.font-user-message`, `.font-claude-message`, `.font-claude-response`, `[data-testid="assistant-message"]`, `fieldset div[contenteditable="true"]`), định danh lượt `turn:a<N>:u<M>` để `Auto-Run` chạy tin nhắn mới & lặp lại lệnh `repo_read` khác lượt mà không chạy lại khi `F5`, và dùng `tryClickSend(composerEl)` cô lập trong `findComposerBox(composerEl)` (ưu tiên nút Send tường minh, sau đó gửi `Enter` và fallback sau `220ms` click nút `<button>` cuối không phải tiện ích như `↵`) khi nút `Stop` biến mất.
+
+---
+
+## 12. Đặc Tả Auth Multi-User & Guest (`v0.6.0`)
+
+### 12.1. Mô hình danh tính & lưu trữ token
+
+- **Nguồn danh tính:** `BridgeAuthMiddleware` resolve Bearer token theo thứ tự:
+  1. Khớp `MUSE_BRIDGE_TOKEN` trong `.env` (constant-time) → danh tính ngầm định `{"id": "owner", "name": "Owner", "role": "admin", "allowed_profiles": [], "rate_limit_per_minute": null}`. Token `.env` **không đổi**, tương thích ngược 100%.
+  2. Khớp `token` của một user trong mảng `users` của `config.json` (so từng user bằng `hmac.compare_digest`) → dùng user đó. Không khớp gì → `401 auth_failed`.
+- **Schema user trong `config.json`:**
+  ```json
+  {
+    "id": "guest-review",
+    "name": "Guest review code",
+    "role": "guest",
+    "token": "mb_g_<32_hex>",
+    "allowed_profiles": ["smart-ai-router"],
+    "rate_limit_per_minute": null,
+    "expires_at": null,
+    "enabled": true,
+    "created_at": "2026-11-20T09:00:00Z"
+  }
+  ```
+- **Token plaintext (quyết định thiết kế của owner, 2026-11-20):** token user lưu **dạng gốc** trong `config.json` để owner xem lại bất cứ lúc nào qua tab 👥 trên `/ui` (không dùng cơ chế "hiện 1 lần"). Điều kiện bảo mật bắt buộc đi kèm: `config.json` được thêm vào `_DENIED_FILE_PATTERNS` & `_GIT_EXCLUDE_PATTERNS` của `deny_policy.py` — **chặn đọc/ghi file trực tiếp qua sandbox** (`[denied_path]`), tránh (a) agent đọc chéo token của user khác, (b) agent ghi đè `read_roots`/`write_roots` chờ server restart để leo thang. Owner vẫn đọc/sửa file trực tiếp bằng editor; Admin API server-side vẫn đọc/ghi config bình thường (không đi qua sandbox resolve).
+- **Giới hạn đã biết:** admin dùng Git/pytest có quyền của tài khoản server, không bị cách ly OS; không coi deny list là biện pháp kiểm soát code do admin thực thi. File ghi bởi user phải review trước khi admin chạy. Plaintext trong file = ai đọc được ổ đĩa máy là đọc được token. Mô hình tin cậy: máy cá nhân, owner = người quản trị. Nếu sau này triển khai trên máy không thuộc sở hữu owner → nâng cấp lên lưu sha256(token).
+- **Tạo token mới:** `mb_<r>_<secrets.token_hex(16)>` với `<r>` = `g` (guest) / `u` (user). Không tạo user role `admin` qua API — admin duy nhất là token `.env`.
+- **Chỉ role `admin` được tạo user.** `allowed_profiles` rỗng `[]` = được mọi profile (chỉ áp dụng cho role `user`; guest bắt buộc khai báo ít nhất 1 profile).
+
+### 12.2. Ma trận quyền theo role
+
+| Role | Tools | Admin API | Profile | Rate limit mặc định |
+|---|---|---|---|---|
+| `admin` (owner) | đủ 18 tool, mọi cấp quyền profile | ✅ toàn bộ | mọi profile | `rate_limit_per_minute` toàn cục (config.json) |
+| `user` | 5 tool đọc của guest + `repo_write`, `repo_replace`, `repo_write_many`, `repo_write_binary` (ghi cần RW/RWD) | ❌ `403 admin_required` | mọi profile enabled, hoặc chỉ `allowed_profiles` nếu khai báo | riêng từng user (`rate_limit_per_minute` user, null = dùng toàn cục) |
+| `guest` | **5 tool đọc:** `repo_list`, `repo_read`, `repo_grep`, `repo_read_many`, `repo_read_binary` | ❌ `403 admin_required` | **chỉ `allowed_profiles`** (bắt buộc khai báo) | riêng từng user, gợi ý đặt thấp hơn (vd 30/phút) |
+
+### 12.3. Điểm thực thi (khớp Rules A1–A6)
+
+- **`app/auth_atoms/user_store.py`:** `assert_tool_allowed(user, tool)` chỉ kiểm role; `profile_allowed(user, profile_id)` kiểm membership theo ID cấu hình. Admin hoặc lời gọi nội bộ không có identity giữ quyền cũ; guest không có allowlist không có quyền profile nào. REST trả `400` kèm `[tool_denied_for_role]` với tool ngoài ma trận; MCP trả tool error. Git, pytest, patch, move/delete/restore chỉ admin: không có cách ly tiến trình theo profile.
+- **`app/sandbox_atoms/ntfs_and_roots.py`:** `resolve_safe_path` kiểm caller sau `Path.resolve()`, trước I/O đọc/ghi. Profile lồng nhau chọn root sâu nhất; nếu nhiều profile trùng root thì tất cả phải cho phép. Non-admin cần một profile đã cấp, đang bật, đúng mode; đích ngoài profile trả `[profile_not_allowed]`. Chặn truy cập thư mục log, ghi vào thư mục cài bridge và sử dụng file nhiều hard link qua token non-admin (`[denied_path]`). `list_profiles()` lọc theo caller (không trả đường dẫn cấu hình cho non-admin); `visible_default_profile()` chỉ trả ID mặc định nếu caller nhìn thấy, ngược lại `null`. `GET /ui/api/state` không chuẩn hóa hoặc ghi cấu hình khi caller non-admin. OpenAPI công khai không chứa danh sách profile live; skill tải có token chỉ hiện profiles được cấp.
+- **`app/auth_atoms/token_and_rate.py`:** thêm `resolve_token_identity(auth_header) -> dict` trả `{"ok": bool, "reason": str|None, "user": dict|None}` (owner qua token `.env` hoặc user qua `find_user_by_token` + `assert_user_active`); `verify_bearer_token` giữ nguyên chữ ký để tương thích test cũ, triển khai lại bằng `resolve_token_identity(...)["ok"]`; `check_rate_limit` thêm tham số `limit: int | None = None` (override theo user).
+- **`app/auth.py`:** ContextVar mới `CURRENT_USER: ContextVar[dict]` (đặt sau khi auth OK, reset trong `finally`); middleware dùng `resolve_token_identity`, gate Admin API qua `is_admin_api_path` (403 `admin_required`), rate limit theo `user["id"]` với limit riêng, ghi `log_auth_event` kèm `user`.
+- **`app/auth_atoms/audit_logger.py`:** `log_tool_call`/`log_auth_event` thêm tham số `user: str | None = None`, ghi trường `"user"` (fallback đọc `CURRENT_USER` qua `app.auth`).
+- **18 tool atoms:** tool kiểm `ag.assert_tool_allowed(user, tool)` trước khi resolve sandbox; `repo_read_many` kiểm từng phần tử qua `repo_read`; log `status="denied"` với `reason` tương ứng khi bị từ chối.
+- **`app/config.py`:** field mới `users: list[dict[str, Any]] = field(default_factory=list)`; `save_settings_to_disk` (sandbox_and_backups) ghi thêm `"users"`.
+
+### 12.4. Admin API Quản lý user (`users_admin.py`, role `admin`)
+
+- `GET /ui/api/users` (alias `/api/admin/users`): trả `{"users": [...đủ trường kể cả token...], "count"}`.
+- `POST /ui/api/users` (alias `/api/admin/users`), body `{"action": "...", ...}`:
+  - `create`: `{name, role ("guest"|"user"), allowed_profiles?, expires_at?, rate_limit_per_minute?}` → sinh id slug + token, trả về user mới **kèm token**.
+  - `rotate`: `{id}` → token mới cho user đó.
+  - `update`: `{id, name?, allowed_profiles?, expires_at?, rate_limit_per_minute?, enabled?}` → sửa thuộc tính.
+  - `delete`: `{id}` → xoá user.
+- Mọi thao tác lưu ngay vào `config.json` qua `save_settings_to_disk` + audit log `tool="admin_users"`.
+- Lỗi: `[invalid_user]`, `[duplicate_user]`, `[user_not_found]`, `[admin_required]` (middleware).
+
+### 12.5. Web UI & `/ui/api/state` theo role
+
+- `GET /ui/api/state` thêm `{"role", "is_admin"}`; với role != `admin`, payload chỉ còn `{"version", "role", "is_admin": false, "profiles": [profile trong allowed_profiles, chỉ metadata không path đĩa]}`.
+- Tab mới **👥 Người dùng & Token** (ẩn khi `is_admin=false`): bảng user (name, role badge, token có nút 👁 hiện/ẩn + 📋 copy, profiles, expiry, enabled), form tạo user (chọn role, profiles, hạn, rate limit), nút rotate/pause/delete từng dòng.
+- Đăng nhập `/ui` bằng token guest/user: chỉ thấy tab `🎯 Đích` (chỉ đọc, profile lọc theo allowlist) + banner quyền; các tab admin ẩn; `data-local-token` trên loopback vẫn chỉ nhúng khi role `admin`.
+
+### 12.6. Hoàn thiện trust boundary trước publish (2026-11-21)
+
+- Resolve canonical không strict và kiểm scope trước lỗi tồn tại file; khi cần tồn tại, strict resolve và kiểm scope lại. Non-admin grep dùng danh sách file đã resolve/authorize trước khi gọi rg, tối đa tổng argument 24.000 ký tự; vượt trả `[search_scope_too_large]`, không mở rộng scope. Không trả stderr thô cho non-admin. `save_settings_to_disk` giữ `logs_dir` để bảo vệ runtime storage không đổi sau restart.

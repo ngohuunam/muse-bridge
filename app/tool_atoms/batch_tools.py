@@ -18,6 +18,7 @@ def repo_read_many(paths: list[str]) -> dict[str, Any]:
     """Đọc tối đa 20 file trong 1 lần gọi; lỗi của từng file được báo riêng, không làm hỏng cả lô."""
     t0 = time.perf_counter()
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_read_many")
     if not isinstance(paths, list) or not paths:
         raise ValueError("[invalid_batch] paths must be a non-empty list")
     if len(paths) > _MAX_FILES:
@@ -67,6 +68,7 @@ def repo_write_many(files: list[dict[str, Any]]) -> dict[str, Any]:
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_write_many")
     if not isinstance(files, list) or not files:
         raise ValueError("[invalid_batch] files must be a non-empty list")
     if len(files) > _MAX_FILES:

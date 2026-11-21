@@ -28,6 +28,7 @@ def repo_status(repo: str = "smart-ai-router") -> dict[str, Any]:
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_status")
 
     try:
         repo_root = sb.resolve_repo_root(repo, mode="read")
@@ -88,6 +89,7 @@ def repo_diff(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_diff")
 
     try:
         repo_root = sb.resolve_repo_root(repo, mode="read")

@@ -54,6 +54,7 @@ def repo_move(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_move")
     try:
         src = sb.resolve_safe_path(path, mode="write", must_exist=True)
         dst = sb.resolve_safe_path(new_path, mode="write", must_exist=False)
@@ -118,6 +119,7 @@ def repo_restore(
     t0 = time.perf_counter()
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
+    ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_restore")
     trash_dir = Path(sb.settings.logs_dir) / "trash"
 
     if trash_name is None:

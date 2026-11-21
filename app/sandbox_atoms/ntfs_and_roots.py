@@ -6,6 +6,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+from app.auth_atoms.user_store import profile_allowed
+from app.config import BASE_DIR
+
 
 class SandboxError(ValueError):
     """Lỗi vi phạm ranh giới sandbox kèm mã lỗi chuẩn."""
@@ -67,19 +70,79 @@ def _assert_profile_allows(prof: dict[str, Any], mode: str) -> None:
         )
 
 
+def _current_user() -> dict[str, Any] | None:
+    from app.auth import CURRENT_USER
+
+    return CURRENT_USER.get()
+
+
+def _is_restricted(user: dict[str, Any] | None) -> bool:
+    return user is not None and user.get("role") != "admin"
+
+
+def _assert_profile_scope(user: dict[str, Any] | None, profile: dict[str, Any], mode: str) -> None:
+    if not profile_allowed(user, str(profile.get("id", ""))):
+        raise SandboxError("profile_not_allowed", "Target is outside the caller's profile scope")
+    _assert_profile_allows(profile, mode)
+
+
+def _check_canonical_scope(self: Any, resolved: Path, mode: str, user: dict[str, Any] | None) -> None:
+    restricted = _is_restricted(user)
+    if restricted:
+        if (_is_relative_ci(resolved, Path(self.settings.logs_dir).resolve())
+                or (mode != "read" and _is_relative_ci(resolved, BASE_DIR.resolve()))):
+            raise SandboxError("denied_path", "Bridge runtime storage and installation are protected")
+        try:
+            links = resolved.stat().st_nlink
+        except FileNotFoundError:
+            links = 0
+        except OSError as exc:
+            raise SandboxError("invalid_ntfs_path", "Cannot verify target metadata") from exc
+        if resolved.is_file() and links > 1:
+            raise SandboxError("denied_path", "Files with multiple hard links are protected")
+
+    deepest = 0
+    matches = []
+    for profile in self.settings.profiles:
+        root = Path(profile["path"]).resolve()
+        if _is_relative_ci(resolved, root):
+            depth = len(root.parts)
+            if depth > deepest:
+                deepest, matches = depth, []
+            if depth == deepest:
+                matches.append(profile)
+    if restricted and not matches:
+        raise SandboxError("profile_not_allowed", "Target is outside the caller's profile scope")
+    for profile in matches:
+        _assert_profile_scope(user, profile, mode)
+
+
+def visible_default_profile(self: Any) -> str | None:
+    """Chỉ trả ID profile mặc định nếu metadata được cấp cho caller."""
+    user = _current_user()
+    if not _is_restricted(user):
+        return self.settings.default_profile
+    profile = _get_default_profile(self)
+    if profile and profile.get("enabled", True) and profile_allowed(user, profile["id"]):
+        return profile["id"]
+    return None
+
+
 def list_profiles(self: Any) -> list[dict[str, Any]]:
-    """Trả danh sách các profile đích hiện đang bật trong cấu hình."""
+    """Trả metadata profile đang bật trong scope của caller."""
+    user = _current_user()
+    restricted = _is_restricted(user)
+    default = self.visible_default_profile()
     return [
         {
             "id": p.get("id"),
             "name": p.get("name"),
-            "path": p.get("path"),
-            "mode": p.get("mode", "rw"),
-            "is_default": bool(p.get("is_default", False)),
-            "description": p.get("description", ""),
+            **({"path": p.get("path"), "description": p.get("description", "")} if not restricted else {}),
+            "mode": "ro" if restricted and user.get("role") == "guest" else p.get("mode", "rw"),
+            "is_default": p.get("id") == default,
         }
-        for p in (getattr(self.settings, "profiles", []) or [])
-        if p.get("enabled", True)
+        for p in self.settings.profiles
+        if p.get("enabled", True) and profile_allowed(user, str(p.get("id", "")))
     ]
 
 
@@ -93,14 +156,17 @@ def resolve_profile_or_path(self: Any, raw_path: str, mode: str = "read") -> str
     text = raw_path.lstrip()
     profiles = list(getattr(self.settings, "profiles", []) or [])
     expanded = raw_path
+    user = _current_user()
 
     if text.startswith("@"):
         rest = text[1:]
         pid, _, sub = rest.replace("\\", "/").partition("/")
         prof = _find_profile_by_id(self, pid)
         if prof is None:
+            if _is_restricted(user):
+                raise SandboxError("profile_not_allowed", "Target is outside the caller's profile scope")
             raise SandboxError("outside_allowed_roots", f"Unknown target profile: @{pid}")
-        _assert_profile_allows(prof, mode)
+        _assert_profile_scope(user, prof, mode)
         expanded = str(Path(prof["path"]) / sub) if sub else str(Path(prof["path"]))
     elif not Path(text).is_absolute():
         norm_rel = text.replace("\\", "/")
@@ -108,32 +174,20 @@ def resolve_profile_or_path(self: Any, raw_path: str, mode: str = "read") -> str
             pid, sub = norm_rel.split(":", 1)
             prof = _find_profile_by_id(self, pid)
             if prof is not None:
-                _assert_profile_allows(prof, mode)
+                _assert_profile_scope(user, prof, mode)
                 sub = sub.lstrip("/")
                 expanded = str(Path(prof["path"]) / sub) if sub else str(Path(prof["path"]))
         if expanded == raw_path and profiles:
             head, _, tail = norm_rel.partition("/")
             prof = _find_profile_by_id(self, head)
             if prof is not None:
-                _assert_profile_allows(prof, mode)
+                _assert_profile_scope(user, prof, mode)
                 expanded = str(Path(prof["path"]) / tail) if tail else str(Path(prof["path"]))
             elif not norm_rel.startswith(".."):
                 def_prof = _get_default_profile(self)
                 if def_prof is not None:
-                    _assert_profile_allows(def_prof, mode)
+                    _assert_profile_scope(_current_user(), def_prof, mode)
                     expanded = str(Path(def_prof["path"]) / norm_rel)
-
-    if profiles and Path(expanded).is_absolute() and ":" not in expanded[2:]:
-        cand_resolved = Path(expanded).resolve(strict=False)
-        best_prof: dict[str, Any] | None = None
-        best_len = -1
-        for p in profiles:
-            p_path = Path(str(p.get("path", ""))).resolve(strict=False)
-            if _is_relative_ci(cand_resolved, p_path) and len(str(p_path)) > best_len:
-                best_prof = p
-                best_len = len(str(p_path))
-        if best_prof is not None:
-            _assert_profile_allows(best_prof, mode)
 
     return expanded
 
@@ -196,12 +250,16 @@ def resolve_safe_path(self: Any, raw_path: str, mode: str = "read", must_exist: 
         raise SandboxError("outside_allowed_roots", f"Path must be absolute: {raw_path}")
 
     try:
-        resolved = p.resolve(strict=must_exist)
+        resolved = p.resolve(strict=False)
+        _check_canonical_scope(self, resolved, mode, _current_user())
+        if must_exist:
+            resolved = p.resolve(strict=True)
     except FileNotFoundError as exc:
         raise SandboxError("outside_allowed_roots", f"Target path does not exist: {raw_path}") from exc
     except OSError as exc:
         raise SandboxError("invalid_ntfs_path", f"Failed to resolve path {raw_path}: {exc}") from exc
 
+    _check_canonical_scope(self, resolved, mode, _current_user())
     if mode in ("write", "delete"):
         self.check_write_root(resolved)
         if self.is_git_write_forbidden(resolved):
@@ -218,16 +276,17 @@ def resolve_safe_path(self: Any, raw_path: str, mode: str = "read", must_exist: 
 
 def resolve_repo_root(self: Any, repo: str, mode: str = "read") -> Path:
     """Tìm và xác thực thư mục gốc của một repo hoặc profile theo chế độ read/write."""
+    user = _current_user()
     raw = (repo or "").strip()
     if raw.lower() in ("", "default"):
         def_prof = _get_default_profile(self)
         if def_prof is not None:
-            _assert_profile_allows(def_prof, mode)
+            _assert_profile_scope(_current_user(), def_prof, mode)
             return self.resolve_safe_path(def_prof["path"], mode=mode, must_exist=True)
     key = raw[1:] if raw.startswith("@") else raw
     prof = _find_profile_by_id(self, key)
     if prof is not None:
-        _assert_profile_allows(prof, mode)
+        _assert_profile_scope(user, prof, mode)
         return self.resolve_safe_path(prof["path"], mode=mode, must_exist=True)
 
     clean = self.validate_raw_path(raw)

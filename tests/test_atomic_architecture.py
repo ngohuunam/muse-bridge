@@ -30,6 +30,7 @@ ATOM_MODULES = {
     "app/sandbox_atoms/atomic_io_and_backup.py",
     "app/auth_atoms/token_and_rate.py",
     "app/auth_atoms/audit_logger.py",
+    "app/auth_atoms/user_store.py",
     "app/tool_atoms/read_fs_tools.py",
     "app/tool_atoms/search_tools.py",
     "app/tool_atoms/git_read_tools.py",
@@ -45,6 +46,7 @@ ATOM_MODULES = {
     "app/admin_atoms/ui_routes.py",
     "app/admin_atoms/profiles_and_browser.py",
     "app/admin_atoms/agent_kit_and_rest.py",
+    "app/admin_atoms/users_admin.py",
 }
 
 REQUIRED_TOOLS = (
