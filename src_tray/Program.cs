@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
@@ -33,16 +36,26 @@ namespace MuseBridgeTray
         private static string DisplayVersion = BuildInfo.Version;
         private static string DisplayName = "Muse Bridge v" + BuildInfo.Version;
         private static System.Windows.Forms.Timer versionTimer;
+        private static Mutex singleInstanceMutex;
         private static string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         [STAThread]
         static void Main()
         {
+            bool createdNew;
+            singleInstanceMutex = new Mutex(true, @"Local\MuseBridgeTray_SingleInstance", out createdNew);
+            if (!createdNew)
+            {
+                return;
+            }
+            try
+            {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
             // Xác định thư mục gốc của dự án
             baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            port = LoadPortFromConfig();
             logFile = Path.Combine(baseDir, @"logs\bridge.log");
             icoPath = Path.Combine(baseDir, @"app\static\tray_icon.ico");
 
@@ -55,7 +68,7 @@ namespace MuseBridgeTray
 
             // Tạo icon khay hệ thống
             trayIcon = new NotifyIcon();
-            trayIcon.Text = DisplayName;
+            ApplyDisplayName();
 
             if (File.Exists(icoPath))
             {
@@ -151,6 +164,35 @@ namespace MuseBridgeTray
             bootTimer.Start();
 
             Application.Run();
+            }
+            finally
+            {
+                if (singleInstanceMutex != null)
+                {
+                    try { singleInstanceMutex.ReleaseMutex(); } catch { }
+                    singleInstanceMutex.Dispose();
+                }
+            }
+        }
+
+        private static string LoadPortFromConfig()
+        {
+            try
+            {
+                string cfgPath = Path.Combine(baseDir, "config.json");
+                if (File.Exists(cfgPath))
+                {
+                    string raw = File.ReadAllText(cfgPath, Encoding.UTF8);
+                    Match m = Regex.Match(raw, "\"port\"\\s*:\\s*(\\d+)");
+                    int p;
+                    if (m.Success && int.TryParse(m.Groups[1].Value, out p) && p >= 1 && p <= 65535)
+                    {
+                        return p.ToString();
+                    }
+                }
+            }
+            catch { }
+            return "8931";
         }
 
         private static bool IsServerRunning()
@@ -173,9 +215,14 @@ namespace MuseBridgeTray
 
         private static void ApplyDisplayName()
         {
-            DisplayName = string.IsNullOrEmpty(DisplayVersion)
+            string name = string.IsNullOrEmpty(DisplayVersion)
                 ? "Muse Bridge"
                 : "Muse Bridge v" + DisplayVersion;
+            if (name.Length > 63)
+            {
+                name = name.Substring(0, 63);
+            }
+            DisplayName = name;
             try
             {
                 if (trayIcon != null) trayIcon.Text = DisplayName;
@@ -227,8 +274,8 @@ namespace MuseBridgeTray
                 }
 
                 ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = pythonExe;
-                psi.Arguments = "server.py";
+                psi.FileName = "cmd.exe";
+                psi.Arguments = "/c \"\"" + pythonExe + "\" server.py >> \"" + logFile + "\" 2>&1\"";
                 psi.WorkingDirectory = baseDir;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
@@ -243,7 +290,7 @@ namespace MuseBridgeTray
             }
             catch (Exception ex)
             {
-                trayIcon.ShowBalloonTip(2000, AppName, "Lỗi bật server: " + ex.Message, ToolTipIcon.Error);
+                try { File.AppendAllText(logFile, "[Tray StartServer Error] " + ex.Message + Environment.NewLine); } catch { }
             }
         }
 
@@ -259,7 +306,8 @@ namespace MuseBridgeTray
             }
             catch { }
 
-            // Quét netstat để tắt process cổng 8931
+            int selfPid = Process.GetCurrentProcess().Id;
+            // Quét netstat để tắt process đang lắng nghe đúng cổng port
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo("netstat", "-ano");
@@ -268,18 +316,18 @@ namespace MuseBridgeTray
                 psi.CreateNoWindow = true;
                 Process p = Process.Start(psi);
                 string output = p.StandardOutput.ReadToEnd();
-                p.WaitForExit();
+                p.WaitForExit(3500);
 
                 foreach (string line in output.Split('\n'))
                 {
-                    if (line.Contains(":" + port) && line.Contains("LISTENING"))
+                    if (line.Contains(":" + port + " ") && line.Contains("LISTENING"))
                     {
                         string[] parts = line.Trim().Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
                         if (parts.Length > 0)
                         {
                             string pidStr = parts[parts.Length - 1];
                             int pid;
-                            if (int.TryParse(pidStr, out pid) && pid > 0)
+                            if (int.TryParse(pidStr, out pid) && pid > 0 && pid != selfPid)
                             {
                                 try
                                 {
@@ -342,8 +390,15 @@ namespace MuseBridgeTray
                 psi.CreateNoWindow = true;
                 Process p = Process.Start(psi);
                 string outStr = p.StandardOutput.ReadToEnd();
-                p.WaitForExit();
-                return outStr.Contains("/mcp");
+                if (!p.WaitForExit(3500))
+                {
+                    try { p.Kill(); } catch { }
+                }
+                foreach (string ln in outStr.Split('\n'))
+                {
+                    if (ln.Contains("/mcp") && ln.Contains(port)) return true;
+                }
+                return false;
             }
             catch { return false; }
         }
@@ -366,7 +421,10 @@ namespace MuseBridgeTray
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 Process p = Process.Start(psi);
-                p.WaitForExit();
+                if (!p.WaitForExit(5000))
+                {
+                    try { p.Kill(); } catch { }
+                }
 
                 trayIcon.ShowBalloonTip(2000, AppName, "Tailscale Funnel /mcp: " + (active ? "ĐÃ TẮT" : "ĐÃ BẬT"), ToolTipIcon.Info);
             }
@@ -463,31 +521,61 @@ namespace MuseBridgeTray
             trayIcon.ShowBalloonTip(2000, AppName, "Tự khởi động cùng Windows: " + (current ? "ĐÃ BẬT" : "ĐÃ TẮT"), ToolTipIcon.Info);
         }
 
+        private static void RotateEnvTokenCSharp()
+        {
+            byte[] buf = new byte[32];
+            using (var rng = new RNGCryptoServiceProvider())
+            {
+                rng.GetBytes(buf);
+            }
+            StringBuilder hex = new StringBuilder(64);
+            for (int i = 0; i < buf.Length; i++)
+            {
+                hex.Append(buf[i].ToString("x2"));
+            }
+            string envPath = Path.Combine(baseDir, ".env");
+            List<string> lines = new List<string>();
+            if (File.Exists(envPath))
+            {
+                foreach (string rawLine in File.ReadAllLines(envPath, Encoding.UTF8))
+                {
+                    if (!Regex.IsMatch(rawLine, @"^\s*(?:export\s+)?MUSE_BRIDGE_TOKEN\s*="))
+                    {
+                        lines.Add(rawLine);
+                    }
+                }
+            }
+            lines.Add("MUSE_BRIDGE_TOKEN=" + hex.ToString());
+            string tmpPath = envPath + ".tmp";
+            File.WriteAllText(tmpPath, string.Join(Environment.NewLine, lines.ToArray()) + Environment.NewLine, new UTF8Encoding(false));
+            if (File.Exists(envPath)) File.Delete(envPath);
+            File.Move(tmpPath, envPath);
+        }
+
         private static void ExecuteKillSwitch()
         {
-            try
+            foreach (string routePath in new string[] { "/mcp", "/ui" })
             {
-                ProcessStartInfo psi = new ProcessStartInfo("tailscale", "funnel --set-path /mcp off");
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                Process.Start(psi);
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo("tailscale", "funnel --set-path " + routePath + " off");
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    Process p = Process.Start(psi);
+                    if (p != null && !p.WaitForExit(3500)) { try { p.Kill(); } catch { } }
+                }
+                catch { }
             }
-            catch { }
 
             StopServer();
 
             try
             {
-                // Xoay token mới bằng python
-                ProcessStartInfo psi = new ProcessStartInfo("python.exe", "-c \"import secrets, pathlib; (pathlib.Path('D:/Code/muse-bridge/.env')).write_text(f'MUSE_BRIDGE_TOKEN={secrets.token_hex(32)}\\n')\"");
-                psi.WorkingDirectory = baseDir;
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                Process.Start(psi);
+                RotateEnvTokenCSharp();
             }
             catch { }
 
-            trayIcon.ShowBalloonTip(3000, AppName, "Kill Switch kích hoạt!\nFunnel TẮT, server dừng, token đã xoay.", ToolTipIcon.Warning);
+            trayIcon.ShowBalloonTip(3000, AppName, "Kill Switch kích hoạt!\nFunnel /mcp & /ui TẮT, server dừng, token đã xoay.", ToolTipIcon.Warning);
             UpdateMenuState();
         }
 

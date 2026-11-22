@@ -64,10 +64,10 @@ def normalize_users(raw: Any) -> list[dict[str, Any]]:
         if not (str(item.get("id") or "").strip() or str(item.get("name") or "").strip()):
             continue
         uid = slugify_id(str(item.get("id") or item.get("name")))
-        if uid in seen:
+        if uid in seen or uid == "owner":
             continue
         seen.add(uid)
-        role = "guest" if str(item.get("role") or "guest").strip().lower() == "guest" else "user"
+        role = "user" if str(item.get("role") or "guest").strip().lower() == "user" else "guest"
         allowed_raw = item.get("allowed_profiles")
         if isinstance(allowed_raw, str):
             allowed_raw = [allowed_raw]
@@ -77,13 +77,21 @@ def normalize_users(raw: Any) -> list[dict[str, Any]]:
             if pid and pid not in profiles:
                 profiles.append(pid)
         rate = item.get("rate_limit_per_minute")
+        parsed_rate: int | None = None
+        if rate is not None and not isinstance(rate, bool) and str(rate).strip() != "":
+            try:
+                rv = int(rate)
+                if rv > 0:
+                    parsed_rate = min(rv, 5000)
+            except (TypeError, ValueError):
+                parsed_rate = None
         cleaned.append({
             "id": uid,
             "name": str(item.get("name") or uid).strip(),
             "role": role,
             "token": str(item["token"]).strip(),
             "allowed_profiles": profiles,
-            "rate_limit_per_minute": int(rate) if rate else None,
+            "rate_limit_per_minute": parsed_rate,
             "expires_at": str(item.get("expires_at") or "").strip() or None,
             "enabled": bool(item.get("enabled", True)),
             "created_at": str(item.get("created_at") or "").strip() or None,

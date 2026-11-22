@@ -25,6 +25,15 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _parse_int(val: Any, name: str, code: str = "invalid_argument") -> int:
+    if isinstance(val, bool):
+        raise ValueError(f"[{code}] {name} must be an integer")
+    try:
+        return int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"[{code}] {name} must be an integer") from exc
+
+
 def repo_read_binary(
     path: str,
     offset: int = 0,
@@ -35,6 +44,11 @@ def repo_read_binary(
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
     ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_read_binary")
+    start = _parse_int(offset, "offset", code="invalid_offset")
+    if start < 0:
+        raise ValueError(f"[invalid_offset] offset must be >= 0, got {start}")
+    want = max(1, min(_parse_int(chunk_bytes, "chunk_bytes"), _MAX_CHUNK_BYTES))
+
     try:
         resolved = sb.resolve_safe_path(path, mode="read", must_exist=True)
     except SandboxError as exc:
@@ -44,25 +58,37 @@ def repo_read_binary(
         )
         raise ValueError(str(exc)) from exc
     if not resolved.is_file():
+        ag.log_tool_call(
+            tool="repo_read_binary", status="denied", path=str(resolved), reason="not_a_file",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
         raise ValueError(f"[invalid_ntfs_path] Not a regular file: {resolved}")
 
-    size = resolved.stat().st_size
-    start = max(0, int(offset))
-    want = max(1, min(int(chunk_bytes), _MAX_CHUNK_BYTES))
-    if start > size:
-        raise ValueError(f"[invalid_offset] offset {start} exceeds file size {size}")
     with resolved.open("rb") as fh:
+        size = os.fstat(fh.fileno()).st_size
+        if start > size:
+            ag.log_tool_call(
+                tool="repo_read_binary", status="denied", path=str(resolved), reason="invalid_offset",
+                duration_ms=(time.perf_counter() - t0) * 1000,
+            )
+            raise ValueError(f"[invalid_offset] offset {start} exceeds file size {size}")
         fh.seek(start)
         data = fh.read(want)
+        fh.seek(0)
+        h = hashlib.sha256()
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(block)
+        file_sha = h.hexdigest()
+
     end = start + len(data)
     ag.log_tool_call(
         tool="repo_read_binary", status="ok", path=str(resolved), size_bytes=len(data),
-        duration_ms=(time.perf_counter() - t0) * 1000,
+        sha256_after=file_sha, duration_ms=(time.perf_counter() - t0) * 1000,
     )
     return {
         "path": str(resolved).replace("\\", "/"),
         "size_bytes": size,
-        "sha256": _sha256_file(resolved),
+        "sha256": file_sha,
         "offset": start,
         "bytes_returned": len(data),
         "next_offset": end,
@@ -102,17 +128,34 @@ def repo_write_binary(
     if existed and not resolved.is_file():
         raise ValueError(f"[invalid_ntfs_path] Target exists and is not a regular file: {resolved}")
     if append and not existed:
+        ag.log_tool_call(
+            tool="repo_write_binary", status="denied", path=str(resolved), reason="append_requires_existing",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
         raise ValueError("[append_requires_existing] append=true needs an existing file; send the first chunk with append=false")
+    if not existed and expected_sha256:
+        ag.log_tool_call(
+            tool="repo_write_binary", status="denied", path=str(resolved), reason="sha256_mismatch",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[sha256_mismatch] expected_sha256 provided for non-existent file: {resolved.name}")
+
+    sha_before: str | None = _sha256_file(resolved) if existed else None
     if existed and expected_sha256 is not None:
-        cur = _sha256_file(resolved)
-        if expected_sha256.strip().lower() != cur.lower():
+        assert sha_before is not None
+        if expected_sha256.strip().lower() != sha_before.lower():
             ag.log_tool_call(
                 tool="repo_write_binary", status="denied", path=str(resolved),
-                sha256_before=cur, reason="sha256_mismatch",
+                sha256_before=sha_before, reason="sha256_mismatch",
                 duration_ms=(time.perf_counter() - t0) * 1000,
             )
             raise ValueError(f"[sha256_mismatch] SHA-256 mismatch for {resolved.name}")
     if existed and not append and expected_sha256 is None:
+        ag.log_tool_call(
+            tool="repo_write_binary", status="denied", path=str(resolved),
+            sha256_before=sha_before, reason="sha256_mismatch",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
         raise ValueError(f"[sha256_mismatch] expected_sha256 is required to overwrite {resolved.name}")
 
     backup_path: Path | None = None
@@ -132,7 +175,14 @@ def repo_write_binary(
             ) as handle:
                 tmp_name = handle.name
                 handle.write(data)
-            os.replace(tmp_name, resolved)
+            for attempt in range(3):
+                try:
+                    os.replace(tmp_name, resolved)
+                    break
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.025)
         except Exception:
             if tmp_name and os.path.exists(tmp_name):
                 os.unlink(tmp_name)
@@ -142,7 +192,7 @@ def repo_write_binary(
     new_sha = _sha256_file(resolved)
     ag.log_tool_call(
         tool="repo_write_binary", status="ok", path=str(resolved), size_bytes=new_size,
-        sha256_after=new_sha, duration_ms=(time.perf_counter() - t0) * 1000,
+        sha256_before=sha_before, sha256_after=new_sha, duration_ms=(time.perf_counter() - t0) * 1000,
     )
     return {
         "path": str(resolved).replace("\\", "/"),

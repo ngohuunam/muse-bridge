@@ -51,6 +51,15 @@ REQUIRED_TOOLS: tuple[str, ...] = (
     "repo_replace",
     "repo_patch",
     "repo_test",
+    "repo_delete",
+    "repo_commit",
+    "repo_push",
+    "repo_move",
+    "repo_restore",
+    "repo_read_many",
+    "repo_write_many",
+    "repo_read_binary",
+    "repo_write_binary",
 )
 
 REQUIRED_DOCS_ON_CODE_CHANGE: tuple[str, ...] = (
@@ -340,7 +349,12 @@ def check_docs_touched(errors: list[str]) -> None:
 
     code_touched = [
         p for p in changed_paths
-        if p == "server.py" or p.startswith("app/") or p.startswith("tests/")
+        if p == "server.py"
+        or p == "tray.py"
+        or p.startswith("app/")
+        or p.startswith("tests/")
+        or p.startswith("browser-bridge/")
+        or p.startswith("src_tray/")
     ]
     if not code_touched:
         print("[DOCS]   Không phát hiện thay đổi ở app/, tests/ hoặc server.py.")

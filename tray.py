@@ -104,14 +104,14 @@ def _start_server() -> bool:
         flags = 0
         if sys.platform == "win32":
             flags = subprocess.CREATE_NO_WINDOW
-        log_fp = open(LOG_FILE, "a", encoding="utf-8")
-        _server_proc = subprocess.Popen(
-            [str(_get_python_runner()), "server.py"],
-            cwd=str(BASE_DIR),
-            stdout=log_fp,
-            stderr=subprocess.STDOUT,
-            creationflags=flags,
-        )
+        with open(LOG_FILE, "a", encoding="utf-8") as log_fp:
+            _server_proc = subprocess.Popen(
+                [str(_get_python_runner()), "server.py"],
+                cwd=str(BASE_DIR),
+                stdout=log_fp,
+                stderr=subprocess.STDOUT,
+                creationflags=flags,
+            )
         for _ in range(40):
             if _probe_healthz():
                 return True
@@ -142,7 +142,7 @@ def _stop_server() -> None:
                 if f":{settings.port} " in line and "LISTENING" in line:
                     parts = line.strip().split()
                     pid = parts[-1]
-                    if pid and pid != "0":
+                    if pid.isdigit() and int(pid) > 0 and int(pid) != os.getpid():
                         subprocess.run(
                             ["taskkill", "/F", "/T", "/PID", pid],
                             capture_output=True,
@@ -252,17 +252,17 @@ def _is_funnel_active() -> bool:
         return False
 
 
-def _toggle_funnel(enable: bool) -> str:
+def _toggle_funnel(enable: bool, route_path: str = "/mcp") -> str:
     try:
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         if enable:
             cmd = [
                 "tailscale", "funnel", "--bg",
-                "--set-path", "/mcp",
-                f"http://127.0.0.1:{settings.port}/mcp",
+                "--set-path", route_path,
+                f"http://127.0.0.1:{settings.port}{route_path}",
             ]
         else:
-            cmd = ["tailscale", "funnel", "--set-path", "/mcp", "off"]
+            cmd = ["tailscale", "funnel", "--set-path", route_path, "off"]
         result = subprocess.run(
             cmd, capture_output=True, text=True, timeout=10,
             creationflags=flags,
@@ -276,15 +276,29 @@ def _toggle_funnel(enable: bool) -> str:
 # Kill Switch
 # ---------------------------------------------------------------------------
 def _kill_switch() -> None:
-    """Tắt Funnel, dừng server, xoay token."""
-    _toggle_funnel(False)
+    """Tắt Funnel /mcp & /ui, dừng server, xoay token (giữ biến .env khác)."""
+    _toggle_funnel(False, "/mcp")
+    _toggle_funnel(False, "/ui")
     _stop_server()
     try:
+        import re as _re
         import secrets as _secrets
+        import tempfile as _tempfile
         env_path = BASE_DIR / ".env"
-        env_path.write_text(
-            f"MUSE_BRIDGE_TOKEN={_secrets.token_hex(32)}\n", encoding="utf-8"
-        )
+        lines: list[str] = []
+        if env_path.is_file():
+            lines = [
+                ln for ln in env_path.read_text(encoding="utf-8-sig").splitlines()
+                if not _re.match(r"^\s*(?:export\s+)?MUSE_BRIDGE_TOKEN\s*=", ln)
+            ]
+        lines.append(f"MUSE_BRIDGE_TOKEN={_secrets.token_hex(32)}")
+        with _tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=str(env_path.parent),
+            prefix=".env.", suffix=".tmp", delete=False, newline="\n",
+        ) as fh:
+            tmp_name = fh.name
+            fh.write("\n".join(lines) + "\n")
+        os.replace(tmp_name, env_path)
     except Exception:
         logger.exception("Failed to rotate token")
 

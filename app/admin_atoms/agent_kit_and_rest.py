@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -61,8 +62,8 @@ _TOOL_ALIASES: dict[str, str] = {
 _PATH_KEYS: tuple[str, ...] = ("file_path", "filepath", "file", "dir", "directory", "folder", "root", "target_path", "repo")
 _PARAM_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
     "repo_grep": {"path": _PATH_KEYS, "pattern": ("query", "regex", "search", "q", "keyword", "term"), "glob": ("include", "file_pattern", "filter"), "max_results": ("limit", "max_matches", "top_k")},
-    "repo_list": {"path": _PATH_KEYS, "depth": ("max_depth", "levels"), "max_entries": ("limit", "max_results")},
-    "repo_read": {"path": _PATH_KEYS, "start_line": ("start", "from_line", "line_start", "offset"), "end_line": ("end", "to_line", "line_end", "limit")},
+    "repo_list": {"path": _PATH_KEYS, "depth": ("max_depth", "levels")},
+    "repo_read": {"path": _PATH_KEYS, "offset": ("start_line", "start", "from_line", "line_start"), "limit": ("max_lines", "count", "lines")},
     "repo_write": {"path": _PATH_KEYS, "content": ("text", "body", "data", "new_content"), "expected_sha256": ("sha256", "hash")},
     "repo_replace": {"path": _PATH_KEYS, "old": ("old_str", "old_text", "search", "target", "find"), "new": ("new_str", "new_text", "replace", "replacement"), "expected_sha256": ("sha256", "hash")},
     "repo_patch": {"diff": ("patch", "unified_diff", "changes"), "repo": ("path", "project", "repository")},
@@ -92,7 +93,27 @@ def _normalize_tool_and_args(tool_name: str, arguments: dict[str, Any]) -> tuple
                 if ak in out:
                     out[target_key] = out[ak]
                     break
+    if canonical == "repo_read_many" and isinstance(out.get("paths"), str) and out["paths"].strip():
+        out["paths"] = [out["paths"].strip()]
+    if canonical == "repo_read" and "limit" not in out:
+        for end_k in ("end_line", "to_line", "line_end", "end"):
+            if end_k in out:
+                try:
+                    start_v = max(1, int(out.get("offset", 1)))
+                    out["limit"] = max(1, int(out[end_k]) - start_v + 1)
+                except (TypeError, ValueError):
+                    pass
+                break
     return canonical, out
+
+
+def _error_payload(tool_name: str, msg: Any) -> dict[str, Any]:
+    text = str(msg)
+    payload: dict[str, Any] = {"ok": False, "tool": tool_name, "error": text}
+    m = re.match(r"^\s*\[([a-zA-Z0-9_.:-]+)\]", text)
+    if m:
+        payload["error_code"] = m.group(1)
+    return payload
 
 
 def _json_type_for_annotation(annotation: Any) -> dict[str, Any]:
@@ -101,6 +122,8 @@ def _json_type_for_annotation(annotation: Any) -> dict[str, Any]:
         return {"type": "integer"}
     if "bool" in text:
         return {"type": "boolean"}
+    if "list" in text and "dict" in text:
+        return {"type": "array", "items": {"type": "object"}}
     if "list" in text:
         return {"type": "array", "items": {"type": "string"}}
     if "dict" in text:
@@ -124,12 +147,12 @@ def execute_rest_tool(tool_name: str, arguments: dict[str, Any]) -> tuple[int, d
     try:
         result = fn(**call_kwargs)
     except (ValueError, SandboxError, TypeError) as exc:
-        return 400, {"ok": False, "tool": tool_name, "error": str(exc)}
+        return 400, _error_payload(tool_name, exc)
     except Exception as exc:
-        return 500, {"ok": False, "tool": tool_name, "error": str(exc)}
+        return 500, _error_payload(tool_name, exc)
 
     if isinstance(result, str) and result.lstrip().startswith("["):
-        return 400, {"ok": False, "tool": tool_name, "error": result}
+        return 400, _error_payload(tool_name, result)
     return 200, {"ok": True, "tool": tool_name, "result": result}
 
 
@@ -139,6 +162,12 @@ def build_openapi_spec() -> dict[str, Any]:
     import app.main as _main_mod
 
     cfg = _cfg_mod.settings
+    err_responses = {
+        "400": {"description": "Invalid argument, sandbox denial, or tool execution error"},
+        "401": {"description": "Unauthorized: missing or invalid Bearer token"},
+        "403": {"description": "Forbidden: role permission denied or host rejected"},
+        "429": {"description": "Rate limit exceeded or IP temporarily locked (see Retry-After header)"},
+    }
 
     paths: dict[str, Any] = {
         "/tools": {
@@ -161,7 +190,7 @@ def build_openapi_spec() -> dict[str, Any]:
                         }
                     },
                 },
-                "responses": {"200": {"description": "Tool execution result"}},
+                "responses": {"200": {"description": "Tool execution result"}, **err_responses},
             }
         }
     }
@@ -191,7 +220,7 @@ def build_openapi_spec() -> dict[str, Any]:
                         }
                     },
                 },
-                "responses": {"200": {"description": f"Output from {name}"}},
+                "responses": {"200": {"description": f"Output from {name}"}, **err_responses},
             }
         }
 
@@ -226,12 +255,13 @@ def build_agent_skill_markdown() -> str:
     base_md = skill_file.read_text(encoding="utf-8") if skill_file.is_file() else "# Muse Bridge Skill\n"
     profiles = _sb_mod.sandbox.list_profiles()
     default = _sb_mod.sandbox.visible_default_profile()
+    base_url = f"https://{cfg.tailscale_domain}" if cfg.tailscale_domain else f"http://{cfg.host}:{cfg.port}"
     lines = [
         "\n\n---\n\n## Trạng Thái Live Trên Máy Hiện Tại",
         f"- **Default Profile:** {f'`@{default}`' if default else 'Không có trong scope'}",
-        f"- **REST Endpoint:** `https://{cfg.tailscale_domain}/ui/api/tools`",
-        f"- **MCP Endpoint:** `https://{cfg.tailscale_domain}/mcp`",
-        f"- **OpenAPI Schema:** `https://{cfg.tailscale_domain}/ui/api/openapi.json`",
+        f"- **REST Endpoint:** `{base_url}/ui/api/tools`",
+        f"- **MCP Endpoint:** `{base_url}/mcp`",
+        f"- **OpenAPI Schema:** `{base_url}/ui/api/openapi.json`",
         "- **Các `@profiles` đang bật:**",
     ]
     for p in profiles:
@@ -246,9 +276,10 @@ def build_userscript_js() -> str:
     """Sinh Tampermonkey Userscript vượt CSP cho gemini.google.com và các web chat AI."""
     import app.config as _cfg_mod
 
+    cfg = _cfg_mod.settings
     us_path = BASE_DIR / "app" / "static" / "muse-bridge.user.js"
     raw = us_path.read_text(encoding="utf-8")
-    default_url = f"https://{_cfg_mod.settings.tailscale_domain}"
+    default_url = f"https://{cfg.tailscale_domain}" if cfg.tailscale_domain else f"http://{cfg.host}:{cfg.port}"
     return raw.replace("__DEFAULT_BRIDGE_URL__", default_url)
 
 

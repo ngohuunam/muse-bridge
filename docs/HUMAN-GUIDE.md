@@ -1,9 +1,9 @@
 # 📘 muse-bridge — Hướng Dẫn Sử Dụng Cho NGƯỜI DÙNG (Human Guide)
 
-> **Phiên bản:** `0.6.1` — cập nhật `2026-11-21`
+> **Phiên bản:** `0.6.2` — cập nhật `2026-11-22`
 > Tài liệu dành cho **người vận hành** (owner máy Windows). Hướng dẫn cho **AI Agent** xem [`AGENT-GUIDE.md`](AGENT-GUIDE.md);
 > skill live (kèm danh sách `@profiles` hiện tại) tải từ `/ui` hoặc `GET /ui/api/skill.md`.
-> Kiến trúc kỹ thuật chi tiết: [`SPEC.md`](../SPEC.md) · [`ATOMIC-ARCHITECTURE-GUIDE.md`](ATOMIC-ARCHITECTURE-GUIDE.md).
+> Kiến trúc kỹ thuật chi tiết: [`SPEC.md`](../SPEC.md) · [`ATOMIC-ARCHITECTURE-GUIDE.md`](ATOMIC-ARCHITECTURE-GUIDE.md) · [`AUDIT-REPORT-2026-11-22.md`](AUDIT-REPORT-2026-11-22.md).
 
 > **Bản vá cách ly 2026-11-21:** Guest chỉ 5 tool đọc file/tìm kiếm; user thêm `repo_write`, `repo_replace`, `repo_write_many`, `repo_write_binary` (9 tool). Git (`status/diff/commit/push`), pytest, patch, move/delete/restore chỉ admin vì chưa có cách ly OS. Quyền kiểm trên đường dẫn canonical, không suy ra từ alias. Guest allowlist rỗng không có quyền; user allowlist rỗng vẫn chỉ vào các profile đã cấu hình và đang bật. Token non-admin không ghi thư mục cài bridge hoặc đọc thư mục log; các tool ghi vẫn có backup do server quản lý. Không chạy Git/pytest trên code không tin cậy kể cả bằng token admin.
 
@@ -23,7 +23,7 @@ d:\Code\muse-bridge\tray.cmd
 
 # 3) Kiểm tra sống
 curl.exe -s http://127.0.0.1:8931/healthz
-#    Kỳ vọng: {"status":"ok","version":"0.6.1","tools":18}
+#    Kỳ vọng: {"status":"ok","version":"0.6.2","tools":18}
 ```
 
 Mở `http://127.0.0.1:8931/ui` → dán token `.env` để vào Web UI.
@@ -110,13 +110,13 @@ Có thể sửa toàn bộ profile/rate trong Web UI (tab 🎯 và ⚙ nâng cao
 d:\Code\muse-bridge\build_tray.cmd
 ```
 - Script đọc `VERSION` trong `app/config.py` → sinh `src_tray/Version.g.cs` → `taskkill` tray cũ → build bằng `csc.exe` → log `logs/build_tray.log`, in `version x.y.z`.
-- **Tooltip tray** hiển thị `Muse Bridge v<version>`: lấy `BuildInfo` nhúng lúc build, sau đó tự cập nhật theo `GET /healthz` mỗi 60 giây → server mới hơn exe vẫn hiện đúng version runtime.
-- Tray không liên quan tới logic tool — không cần build lại khi chỉ sửa Python.
+- **Tooltip tray** hiển thị `Muse Bridge v<version>`: lấy `BuildInfo` nhúng lúc build (kẹp ≤ 63 ký tự), sau đó tự cập nhật theo `GET /healthz` mỗi 60 giây → server mới hơn exe vẫn hiện đúng version runtime.
+- Tray dùng `Mutex` đơn thực thể (`Local\MuseBridgeTray_SingleInstance`) chống mở trùng nhiều icon, tự đọc `port` từ `config.json` (không hardcode `.env`), và Kill Switch tắt **cả `/mcp` lẫn `/ui`**. Tray không liên quan tới logic tool — không cần build lại khi chỉ sửa Python.
 
 ### 4.4. Kiểm tra sức khoẻ
 ```powershell
 curl.exe -s http://127.0.0.1:8931/healthz
-# {"status":"ok","version":"0.6.1","tools":18}
+# {"status":"ok","version":"0.6.2","tools":18}
 ```
 `tools` = số tool server đang phục vụ (`9` ≤ v0.4.1 · `10` v0.4.2 · `12` v0.4.3 · `18` v0.5.0+). Nếu nhỏ hơn mong đợi → server đang chạy bản cũ, restart qua tray.
 
@@ -137,11 +137,11 @@ Truy cập `http://127.0.0.1:8931/ui` (hoặc `https://<domain>/ui`), dán `MUSE
 
 | Tab | Việc bạn làm được |
 |---|---|
-| 🌐 **Tên miền & Kết nối** | Đổi `tailscale_domain` + `allowed_hosts` (nút ✨ tự lấy từ Tailscale); bật/tắt Funnel `/mcp` & `/ui` bằng công tắc; **🔑 Xoay Token Mới**; **🚨 Kill Switch** (tắt `/mcp` + xoay token ngay) |
+| 🌐 **Tên miền & Kết nối** | Đổi `tailscale_domain` + `allowed_hosts` (nút ✨ tự lấy từ Tailscale); bật/tắt Funnel `/mcp` & `/ui` bằng công tắc; **🔑 Xoay Token Mới**; **🚨 Kill Switch** (tắt **cả `/mcp` lẫn `/ui`** + xoay token ngay) |
 | 🎯 **Đích & Phân quyền** | Thêm/sửa/xoá profile; 📂 Duyệt Folder chọn thư mục trực quan; đổi cấp **RO/RW/RWD**; ⏸ Tạm dừng / ▶ Tiếp tục; ⭐ đặt mặc định; khung 🤖 Bộ Kết Nối Đa Agent (copy prompt/SKILL.md, tải Userscript); ⚙ cấu hình nâng cao `read_roots`/`write_roots`/`denied_repos`/rate |
 | 👥 **Người dùng & Token** (v0.6.0) | Tạo **guest/user**, xem/copy token bất kỳ lúc nào, rotate/pause/xoá, đặt hạn dùng + rate riêng (mục 8) |
-| 📜 **Nhật ký hoạt động** | Xem realtime `calls.jsonl` (lọc theo trạng thái/tool/từ khoá), KPI, **mở khoá IP** bị brute-force |
-| 🕒 **Khôi phục File** | Liệt kê snapshot trong `logs/backups/`, xem trước nội dung, khôi phục nguyên tử về file đích |
+| 📜 **Nhật ký hoạt động** | Xem realtime `calls.jsonl` (hiển thị cả cột **User**, lọc `error`/`failed`/`timeout`/tool/từ khoá), KPI, **mở khoá IP** bị brute-force |
+| 🕒 **Khôi phục File** | Liệt kê snapshot trong `logs/backups/`, xem trước nội dung text (tự chặn preview rác nếu file nhị phân), khôi phục nguyên tử lossless về file đích |
 
 - Đăng nhập bằng token **guest/user** → chỉ thấy tab 🎯 ở chế độ rút gọn (chỉ profile được cấp, ẩn 4 tab admin).
 - Ngắt khẩn cấp 1 click từ máy: `d:\Code\muse-bridge\stop-and-revoke.cmd`.
@@ -232,8 +232,8 @@ try {
 - REST trực tiếp: `POST /ui/api/tools/<tên_tool>` body JSON arguments; hoặc `POST /ui/api/tools` body `{"tool": "...", "arguments": {...}}`.
 
 ### 8.3. Web Chat bị khoá mạng (gemini.google.com, chatgpt.com, claude.com, AI Studio, DeepSeek, Grok)
-1. **Chrome Extension:** `chrome://extensions` → Developer mode → Load unpacked → chọn `d:\Code\muse-bridge\browser-bridge` (v0.6.0).
-   - *(Hoặc Tampermonkey:* `/ui` → **🧩 Tải Userscript** → cài `muse-bridge.user.js` v0.6.0.)*
+1. **Chrome Extension:** `chrome://extensions` → Developer mode → Load unpacked → chọn `d:\Code\muse-bridge\browser-bridge` (`v0.6.2`, hỗ trợ đủ **18 tools** + aliases).
+   - *(Hoặc Tampermonkey:* `/ui` → **🧩 Tải Userscript** → cài `muse-bridge.user.js` `v0.6.2`, hỗ trợ đủ 18 tools.)*
 2. Bấm icon **Muse Bridge** → chọn Bridge URL (`Localhost :8931` hoặc Funnel), dán token → **Lưu & Kiểm tra kết nối** → bật **Auto-Run** nếu muốn.
 3. Mở trang chat → bấm **📋 Nạp SKILL.md vào ô chat** để agent bắt đầu.
 
@@ -246,8 +246,8 @@ try {
 - **Audit log:** `logs/calls.jsonl` — mỗi dòng: `ts, ip, user, tool, repo, path, bytes, sha256_before/after, status, reason, duration_ms`. Không lưu nội dung file, không lưu token.
 - **IP bị khoá:** 5 lần sai token liên tiếp → khoá 60s; mở trong tab 📜 (nút Mở) hoặc `POST /ui/api/unlock-ip`.
 - **Rate limit:** mặc định 60/phút (config hiện 600); per-user có thể đặt riêng.
-- **Kill Switch:** tab 🌐 hoặc menu tray — tắt Funnel `/mcp` + xoay token admin ngay.
-- **Backup tự động:** `repo_write`/`repo_replace`/`repo_patch` lưu snapshot trước khi ghi đè vào `logs/backups/` (giữ 100 bản mới nhất) — khôi phục ở tab 🕒.
+- **Kill Switch:** tab 🌐, menu tray, hoặc `stop-and-revoke.cmd` (tất cả script `.cmd` dùng `%~dp0` portable) — tắt Funnel **cả `/mcp` lẫn `/ui`** + xoay token admin ngay (giữ nguyên các dòng `.env` khác).
+- **Backup tự động:** `repo_write`/`repo_replace`/`repo_patch` lưu snapshot trước khi ghi đè vào `logs/backups/` (giữ 100 bản mới nhất) — khôi phục lossless ở tab 🕒.
 - **Trash:** `repo_delete` **không xoá vĩnh viễn** — chuyển vào `logs/trash/` (xoay 100 mục); khôi phục bằng tool `repo_restore` hoặc agent.
 - **Deny list:** `.env`, `config.json`, `providers.json`, `*oauth*`, `*token*.json`, `*cookie*`, `*.sqlite*`, `*.pem`, `*.key`, `id_rsa*`… và mọi thao tác ghi `.git/**` — chặn cứng ở sandbox.
 
@@ -299,4 +299,4 @@ try {
 | `logs/backups/`, `logs/trash/` | Snapshot & thùng rác phục hồi được |
 | `scripts/setup_autostart.py`, `build_tray.cmd`, `tray.cmd` | Vận hành tray/autostart/build |
 
-*Bản vá: `68/68` pass trong `24.01s` ngày `2026-11-21`. Live v0.6.0/18 tools đo 2026-11-20; chưa restart daemon với bản vá canonical mới.*
+*Audit 2 Vòng (`2026-11-22`): `89/89` pass trong `32.15s` (`0 skipped`), `csc.exe` & `node --check` 4/4 exit 0; xem [`AUDIT-REPORT-2026-11-22.md`](AUDIT-REPORT-2026-11-22.md). Chưa kiểm live Extension 18 tools trên trình duyệt, Tray GUI mới hoặc Tailscale Funnel từ VM ngoài sau đợt vá.*

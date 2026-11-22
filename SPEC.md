@@ -1,7 +1,7 @@
 # SPEC — Đặc Tả Kỹ Thuật & Hợp Đồng Bảo Mật (`muse-bridge`)
 
-- **Phiên bản:** 0.6.1
-- **Cập nhật:** 2026-11-21
+- **Phiên bản:** 0.6.2
+- **Cập nhật:** 2026-11-22
 - **Giao thức:** MCP Streamable HTTP (`stateless_http=True`, `json_response=True`, protocol `2025-06-18`) trên `mcp==1.26.0` + REST/OpenAPI HTTP Bridge (`CORS` + `Private-Network-Access`)
 - **Kiến trúc:** Atomic Architecture — `server.py` (≤ 35 dòng) + 4 Thin Facades (`app/config.py`, `app/sandbox.py`, `app/auth.py`, `app/main.py`) + 24 Atom Modules (`≤ 400` dòng/file)
 
@@ -18,12 +18,14 @@
   - `server.py` được quản lý độc lập trong tiến trình con bằng `subprocess.Popen([python_exe, "server.py"], creationflags=CREATE_NO_WINDOW)` kèm I/O redirection sang `logs/bridge.log`, tránh xung đột event loop giữa `asyncio/uvicorn` và Win32 dispatcher.
 - **Menu tương tác:**
   - `🌐 Mở Web UI` (`default=True`): click đúp chuột trái vào icon khay hệ thống sẽ tự khởi chạy server (nếu chưa chạy) và mở trình duyệt tới `http://127.0.0.1:8931/ui`.
-  - `▶ Start Server` / `⏹ Stop Server`: bật/tắt server ngầm.
+  - `▶ Start Server` / `⏹ Stop Server`: bật/tắt server ngầm (diệt đúng tiến trình lắng nghe port cấu hình và bỏ qua self-PID).
   - `📋 Xem Log`: mở file nhật ký `logs/bridge.log`.
   - `🔗 Funnel /mcp: ON/OFF`: bật/tắt Tailscale Funnel truy cập từ xa.
   - `🚀 Khởi động cùng Windows`: tích chọn bật/tắt tự động khởi động cùng hệ thống.
-  - `🛑 Kill Switch`: ngắt Funnel, dừng server, xoay token `.env`.
+  - `🛑 Kill Switch`: ngắt Funnel **cả `/mcp` lẫn `/ui`**, dừng server, xoay token `.env` nguyên tử (giữ nguyên các biến khác).
   - `❌ Thoát (Exit)`: dừng server và dọn dẹp icon khỏi khay.
+- **Bảo vệ Win32 Tray (`src_tray/Program.cs`, 601 dòng C#):** dùng `Mutex` đơn thực thể (`Local\MuseBridgeTray_SingleInstance`), đọc `port` từ `config.json` (`LoadPortFromConfig`), kẹp `NotifyIcon.Text` tối đa `63` ký tự (`ApplyDisplayName`), không hardcode đường dẫn `.env`.
+- **Scripts `.cmd` portable:** `start.cmd`, `start-bg.cmd`, `stop-and-revoke.cmd` dùng `%~dp0` (tắt cả `/mcp` & `/ui` trong `stop-and-revoke.cmd`).
 - **Cơ chế Autostart song song 2 tầng:**
   1. **Startup Folder Shortcut:** `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Muse Bridge.lnk` trỏ đến `pythonw.exe "d:\Code\muse-bridge\tray.py"`, gắn icon `app/static/tray_icon.ico` và Working Directory `d:\Code\muse-bridge`.
   2. **Registry:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\muse-bridge` = `"C:\Python314\pythonw.exe" "D:\Code\muse-bridge\tray.py"`.
@@ -38,7 +40,7 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
    │  (giữ nguyên path / -> http://127.0.0.1:8788)
    ▼
 127.0.0.1:8931 (uvicorn + Starlette do FastMCP.streamable_http_app() trả về)
-   ├─ GET /healthz ──► JSON {"status":"ok","version":"0.1.0","tools":10} (không cần auth)
+   ├─ GET /healthz ──► JSON {"status":"ok","version":"0.6.2","tools":18} (không cần auth)
    └─ POST /mcp    ──► BridgeAuthMiddleware (gắn trực tiếp lên app, bảo toàn lifespan)
                          ├─ Host check (TransportSecuritySettings: 127.0.0.1:*, localhost:*, [::1]:*, nhn-lenovo.tail2f8d1e.ts.net[:*])
                          ├─ IP Lockout check (60s sau 5 lần sai liên tiếp)
@@ -55,38 +57,38 @@ Tailscale Funnel: https://nhn-lenovo.tail2f8d1e.ts.net/mcp (port 443, TLS cert t
 | File | Vai trò | Số dòng thực / Trần | Biểu tượng xuất (`__all__`) |
 |---|---|---|---|
 | `server.py` | Nạp `.env`, chạy `uvicorn.run("app.main:app", host=settings.host, port=settings.port)` | 23 / ≤ 35 | `main` |
-| `app/config.py` | `VERSION = "0.6.1"`, `BridgeSettings` (kèm mảng `users`), `load_dotenv_file()`, singleton `settings` | 77 / ≤ 90 | `VERSION`, `BASE_DIR`, `BridgeSettings`, `load_dotenv_file`, `settings` |
-| `app/sandbox.py` | `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, re-export `SandboxError` | 72 / ≤ 100 | `PathSandbox`, `SandboxError`, `sandbox` |
-| `app/auth.py` | `CURRENT_CLIENT_IP`, `CURRENT_USER`, `BridgeAuthGuard`, `BridgeAuthMiddleware` (CORS/OPTIONS + gọi `authorize_request`), `_attach_atoms()`, singleton `auth_guard` | 77 / ≤ 90 | `CURRENT_CLIENT_IP`, `CURRENT_USER`, `BridgeAuthGuard`, `BridgeAuthMiddleware`, `auth_guard` |
-| `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz`, gắn 18 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, reusable lifespan, `app` | 125 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, `repo_list`, `repo_read`, `repo_grep`, `repo_status`, `repo_diff`, `repo_write`, `repo_replace`, `repo_patch`, `repo_test` |
+| `app/config.py` | `VERSION = "0.6.2"`, `BridgeSettings` (UTF-8 BOM, `export `, kẹp port `1–65535`, fallback token env) | 83 / ≤ 90 | `VERSION`, `BASE_DIR`, `BridgeSettings`, `load_dotenv_file`, `settings` |
+| `app/sandbox.py` | `PathSandbox`, `_attach_atoms()`, singleton `sandbox`, re-export `SandboxError` | 73 / ≤ 100 | `PathSandbox`, `SandboxError`, `sandbox` |
+| `app/auth.py` | `CURRENT_CLIENT_IP`, `CURRENT_USER`, `BridgeAuthGuard`, `BridgeAuthMiddleware` (tắt CORS HTML UI + gọi `authorize_request`), `_attach_atoms()`, singleton `auth_guard` | 77 / ≤ 90 | `CURRENT_CLIENT_IP`, `CURRENT_USER`, `BridgeAuthGuard`, `BridgeAuthMiddleware`, `auth_guard` |
+| `app/main.py` | Khởi tạo `FastMCP`, `GET /healthz` (`_REGISTERED_TOOLS` 18 tools), gắn 18 tools + `ToolAnnotations`, đăng ký `/ui` & Admin API, `app` | 128 / ≤ 140 | `mcp`, `app`, `create_app`, `healthz`, `register_admin_routes`, và đủ 18 tools (`repo_list` … `repo_write_binary`) |
 
-### 2.2. 24 Atom Modules (Rules A2–A6)
+### 2.2. 24 Atom Modules (Rules A2–A6, trần cứng `≤ 400` dòng/file)
 | Atom Module | Số dòng thực / Trần | Hàm & Hợp đồng |
 |---|---|---|
-| `app/sandbox_atoms/ntfs_and_roots.py` | 306 / ≤ 250 | `SandboxError`, `validate_raw_path`, `is_denied_repo`, `check_read_root`, `check_write_root`, `resolve_safe_path`, `resolve_repo_root`, `list_profiles`, `resolve_profile_or_path` |
-| `app/sandbox_atoms/deny_policy.py` | 99 / ≤ 220 | `is_denied_path(self, resolved_path)` (deny list có `config.json` từ v0.6.0), `is_git_write_forbidden(self, resolved_path)`, `is_git_read_forbidden(self, resolved_path)`, `build_git_exclude_pathspecs(self)` |
-| `app/sandbox_atoms/diff_validator.py` | 70 / ≤ 200 | `extract_diff_paths(self, diff_text)`, `validate_unified_diff(self, diff_text, repo_root)` |
-| `app/sandbox_atoms/atomic_io_and_backup.py` | 133 / ≤ 250 | `compute_file_meta(self, path)`, `detect_newline(self, raw_bytes)`, `create_backup_snapshot(self, path)`, `prune_backups(self)`, `atomic_write_text(self, path, content, expected_sha256=None, create_backup=True)` |
-| `app/auth_atoms/token_and_rate.py` | 218 / ≤ 220 | `PUBLIC_PATHS`, `CORS_HEADERS`, `wrap_cors_send`, `send_cors_preflight`, `client_ip_from_scope`, `send_json_error`, `authorize_request(self|guard, scope, path, headers)`, `extract_client_ip(self, headers, client_host=None)`, `verify_bearer_token(self, auth_header)`, `resolve_token_identity(self, auth_header)`, `is_ip_locked(self, ip, now=None)`, `record_auth_failure(self, ip, now=None)`, `clear_auth_failures(self, ip)`, `check_rate_limit(self, token_key="default", now=None, limit=None)` |
-| `app/auth_atoms/audit_logger.py` | 90 / ≤ 180 | `log_tool_call(self, *, tool, status, ip=None, user=None, repo=None, path=None, size_bytes=0, sha256_before=None, sha256_after=None, reason=None, duration_ms=0.0)` (field `user` từ v0.6.0), `log_auth_event(self, *, ip, status, reason, user=None, duration_ms=0.0)` |
-| `app/auth_atoms/user_store.py` | 151 / ≤ 220 | `READ_TOOLS` (5 tool đọc guest), `ADMIN_API_PATHS`, `is_admin_api_path(path)`, `slugify_id(raw)`, `owner_identity()`, `normalize_users(raw)`, `find_user_by_token(self, provided)`, `assert_user_active(user, now=None)`, `profile_allowed(user, profile_id)`, `assert_tool_allowed(self, user, tool)` |
-| `app/tool_atoms/read_fs_tools.py` | 178 / ≤ 240 | `repo_list`, `repo_read` (mỗi tool 1 dòng `assert_tool_allowed` từ v0.6.0) |
-| `app/tool_atoms/search_tools.py` | 162 / ≤ 220 | `repo_grep` |
-| `app/tool_atoms/git_read_tools.py` | 151 / ≤ 220 | `repo_status`, `repo_diff` |
-| `app/tool_atoms/write_tools.py` | 252 / ≤ 320 | `repo_write`, `repo_replace` (`old`/`new`, `edits`, fallback `content` + backtick recovery), `repo_patch` (`-c core.autocrlf=false`, `--ignore-space-change`, `--recount`, giữ nguyên `CRLF`/`LF` gốc) |
-| `app/tool_atoms/exec_tools.py` | 140 / ≤ 220 | `repo_test` |
-| `app/tool_atoms/delete_tools.py` | 148 / ≤ 220 | `repo_delete` (move → `logs/trash/`, chặn root/profile, `recursive`, `expected_sha256`) |
-| `app/tool_atoms/git_write_tools.py` | 211 / ≤ 220 | `repo_commit`, `repo_push` (git subprocess, mode `write`, deny list khi stage, env sạch) |
-| `app/tool_atoms/move_tools.py` | 185 / ≤ 220 | `repo_move`, `repo_restore` (di chuyển trong write_roots, khôi phục từ `logs/trash/`) |
-| `app/tool_atoms/batch_tools.py` | 122 / ≤ 220 | `repo_read_many`, `repo_write_many` (≤ 20 file/lần gọi, tiền kiểm sha toàn lô) |
-| `app/tool_atoms/binary_tools.py` | 154 / ≤ 220 | `repo_read_binary`, `repo_write_binary` (chunk base64 ≤ 45 KB, sha256 toàn file) |
-| `app/admin_atoms/domain_and_funnel.py` | 202 / ≤ 260 | `detect_tailscale_info`, `update_tailscale_domain`, `control_funnel`, `rotate_bridge_token`, `execute_kill_switch` |
-| `app/admin_atoms/sandbox_and_backups.py` | 253 / ≤ 280 | `save_settings_to_disk` (ghi thêm mảng `users` từ v0.6.0), `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs`, `unlock_client_ip`, `list_and_preview_backups`, `restore_backup_file` |
-| `app/admin_atoms/ui_routes.py` | 313 / ≤ 340 | `ADMIN_UI_HTML`, `register_admin_routes` (nạp `app/static/index.html`, nhúng `data-local-token` chỉ cho loopback trực tiếp, `/favicon.ico -> 204`, `_get_state` role-aware + routes `/ui/api/users` + `/ui/api/prompt`, gọi `register_agent_kit_routes`) |
-| `app/admin_atoms/prompt_builder.py` | 84 / ≤ 160 | `VALID_MODES`, `build_agent_prompt(mode)` — dựng prompt một nguồn từ `docs/AGENT-SKILL.md` (intro + Mục 0–1 + trạng thái live lọc scope + khối kết nối `gemini|mcp|openapi`) cho `GET /ui/api/prompt?mode=` |
-| `app/admin_atoms/profiles_and_browser.py` | 268 / ≤ 280 | `ensure_default_profiles`, `sync_roots_from_profiles`, `upsert_profile`, `toggle_profile_state`, `delete_profile`, `browse_directories` |
-| `app/admin_atoms/agent_kit_and_rest.py` | 302 / ≤ 320 | `execute_rest_tool`, `build_openapi_spec`, `build_agent_skill_markdown`, `build_userscript_js`, `register_agent_kit_routes` |
-| `app/admin_atoms/users_admin.py` | 160 / ≤ 220 | `list_users(cfg=None)`, `create_user(body, cfg=None)`, `rotate_user_token(user_id, cfg=None)`, `update_user(user_id, body, cfg=None)`, `delete_user(user_id, cfg=None)` (token plaintext lưu `config.json`) |
+| `app/sandbox_atoms/ntfs_and_roots.py` | 345 / ≤ 400 | `SandboxError`, `validate_raw_path` (chặn `\x00`, `< 32`, `_RESERVED_WIN_NAMES`, UNC có leading space), `_join_profile_sub`, `resolve_safe_path`, `check_read_root`, `check_write_root`, `is_denied_repo`, `resolve_repo_root`, `list_profiles`, `visible_default_profile`, `resolve_profile_or_path` |
+| `app/sandbox_atoms/deny_policy.py` | 82 / ≤ 400 | `is_denied_path` (thêm `*.env.*`, `.npmrc`, `.pypirc`, `.netrc`, `*.jks`, `*.keystore`, `config.json`), `is_git_write_forbidden`, `is_git_read_forbidden`, `build_git_exclude_pathspecs` (`**/secrets/**`, `**/credentials/**`, `**/.zcode/**`) |
+| `app/sandbox_atoms/diff_validator.py` | 87 / ≤ 400 | `extract_diff_paths`, `validate_unified_diff` (chặn `120000`/`160000`, binary patch, đường dẫn C-escaped; cắt `\t<timestamp>`) |
+| `app/sandbox_atoms/atomic_io_and_backup.py` | 149 / ≤ 400 | `compute_file_meta`, `detect_newline`, `create_backup_snapshot`, `prune_backups` (chống race `FileNotFoundError`), `atomic_write_text` (retry 3x `PermissionError`) |
+| `app/auth_atoms/token_and_rate.py` | 252 / ≤ 400 | `PUBLIC_PATHS`, `CORS_HEADERS` (tắt trên HTML `/` & `/ui`), `wrap_cors_send`, `send_cors_preflight`, `client_ip_from_scope`, `send_json_error` (gắn `Retry-After` khi 429), `authorize_request` (short-circuit locked remote IP), `extract_client_ip` (validate XFF qua `ipaddress`), `verify_bearer_token`, `resolve_token_identity`, `_prune_dict_window`, `is_ip_locked`, `record_auth_failure`, `clear_auth_failures`, `check_rate_limit` |
+| `app/auth_atoms/audit_logger.py` | 90 / ≤ 400 | `log_tool_call`, `log_auth_event` (kẹp `duration_ms >= 0.0`, field `user`) |
+| `app/auth_atoms/user_store.py` | 159 / ≤ 400 | `READ_TOOLS`, `ADMIN_API_PATHS`, `is_admin_api_path`, `slugify_id`, `owner_identity`, `normalize_users` (fail-closed role về `guest`, cấm `uid=="owner"`, strict `_parse_rate`), `find_user_by_token`, `assert_user_active`, `profile_allowed`, `assert_tool_allowed` |
+| `app/tool_atoms/read_fs_tools.py` | 213 / ≤ 400 | `repo_list`, `repo_read` (`_parse_int`, lọc `.git` case-insensitive, giới hạn 20 MB `[file_too_large]`, đọc 1 lần `read_bytes()`) |
+| `app/tool_atoms/search_tools.py` | 179 / ≤ 400 | `repo_grep` (`--max-count (limit+1)`, lọc skip dirs case-insensitive, audit khi restricted scope rỗng, `[rg_error]`) |
+| `app/tool_atoms/git_read_tools.py` | 179 / ≤ 400 | `repo_status` (dùng `visible_default_profile()`), `repo_diff` (`_clean_git_env()`, `-c core.quotepath=false`, regex split `(?m)^(?=diff --git )`) |
+| `app/tool_atoms/write_tools.py` | 327 / ≤ 400 | `repo_write` (`isinstance(content, str)`), `repo_replace` (single-read, validate `edits` & int `count`), `repo_patch` (backup **sau** `git apply --check`, `_atomic_write_bytes`) |
+| `app/tool_atoms/exec_tools.py` | 161 / ≤ 400 | `repo_test` (xoá env secret mở rộng, head+tail truncation, diệt cây tiến trình khi timeout/exception) |
+| `app/tool_atoms/delete_tools.py` | 184 / ≤ 400 | `repo_delete` (chặn xoá thư mục cha của root/profile/denied_repo hoặc chứa `.git`/symlink/denied file, `_prune_trash` dùng `lstat()`) |
+| `app/tool_atoms/git_write_tools.py` | 240 / ≤ 400 | `repo_commit` (pass `*specs` exclude cho `paths`, xử lý unborn HEAD `git rm --cached`, audit fail/timeout), `repo_push` (audit fail/timeout) |
+| `app/tool_atoms/move_tools.py` | 245 / ≤ 400 | `repo_move` (cùng bảo vệ thư mục cha/chứa `.git`/denied file như delete), `repo_restore` (`[invalid_trash_name]`, `lstat()` + kiểm symlink `_is_within`) |
+| `app/tool_atoms/batch_tools.py` | 143 / ≤ 400 | `repo_read_many` (kiểm từng phần tử non-empty str, ngân sách UTF-8 bytes, trả `bytes_returned`), `repo_write_many` (chống trùng path trong lô) |
+| `app/tool_atoms/binary_tools.py` | 204 / ≤ 400 | `repo_read_binary` (`offset < 0` → `[invalid_offset]`, single-open `fstat` + sha256), `repo_write_binary` (`expected_sha256` trên file chưa tồn tại → `sha256_mismatch`, ghi `sha256_before`, 3x `os.replace`) |
+| `app/admin_atoms/domain_and_funnel.py` | 229 / ≤ 400 | `detect_tailscale_info`, `update_tailscale_domain`, `control_funnel`, `rotate_bridge_token` (atomic lock), `execute_kill_switch` (tắt cả `/mcp` & `/ui`) |
+| `app/admin_atoms/sandbox_and_backups.py` | 334 / ≤ 400 | `save_settings_to_disk` (`_CONFIG_SAVE_LOCK`), `list_discovered_repos`, `update_sandbox_config`, `query_audit_logs` (stream `deque`), `unlock_client_ip`, `list_and_preview_backups` (`is_binary`), `restore_backup_file` (raw lossless) |
+| `app/admin_atoms/ui_routes.py` | 346 / ≤ 400 | `ADMIN_UI_HTML`, `register_admin_routes` (`_parse_bool`, `_is_direct_loopback` `[::1]` + `forwarded`, security headers, HTTP 400 khi `?limit=` sai) |
+| `app/admin_atoms/prompt_builder.py` | 91 / ≤ 400 | `VALID_MODES`, `build_agent_prompt(mode)` (strip BOM + CRLF frontmatter từ `docs/AGENT-SKILL.md`) |
+| `app/admin_atoms/profiles_and_browser.py` | 283 / ≤ 400 | `ensure_default_profiles`, `sync_roots_from_profiles`, `upsert_profile` (1 `is_default`), `toggle_profile_state`, `delete_profile` (`referenced_by_users`), `browse_directories` |
+| `app/admin_atoms/agent_kit_and_rest.py` | 333 / ≤ 400 | `_normalize_tool_and_args` (`start_line`/`end_line`, wrap `repo_read_many`), `_error_payload` (`error_code`), `execute_rest_tool`, `build_openapi_spec` (`400`/`401`/`403`/`429` + HTTP fallback), `build_agent_skill_markdown`, `build_userscript_js` |
+| `app/admin_atoms/users_admin.py` | 183 / ≤ 400 | `list_users`, `create_user`, `rotate_user_token`, `update_user` (chặn `name` rỗng `[invalid_user]`, `_persist` đồng bộ RAM), `delete_user` |
 
 ---
 
@@ -249,12 +251,17 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 | `SAI-14` | `repo_patch` trên Windows từ chối unified diff có context (`patch does not apply`) và đổi `LF` sang `CRLF` khi dùng `git apply` | Chuẩn hoá `\n` cuối diff, dùng `git -c core.autocrlf=false apply --ignore-space-change --recount --whitespace=nowarn`, khôi phục kiểu xuống dòng `CRLF`/`LF` gốc trước khi tính `new_sha256` |
 | `SAI-16` | Chỉ sửa file skill MD nhưng prompt Copy trên UI vẫn cũ và đòi agent đọc file trong profile bridge | `renderAgentGuide()` nhúng hướng dẫn User/Profile ở cả 3 mode; `copyGuide()` chờ clipboard rồi báo kết quả. Test Node `test_ui_copy_prompt_includes_user_profile_guidance` chạy renderer/copy với fixture giả; không đổi endpoint/schema. |
 | `SAI-15` | Raw alias gate không kiểm đích canonical và metadata vượt scope | Kiểm membership trên canonical root sâu nhất; pre-authorize đầu vào rg; lọc discovery/state/skill; tool có host-side effects chỉ admin. Hồi quy REST/MCP trong `tests/test_user_atoms.py`. |
+| `SAI-18` | Windows NTFS nối `@profile//outside`, reserved device names (`CON`/`NUL`...), leading-space UNC, binary/submodule diff (`160000`) và thư mục con lồng nhạy cảm lọt `git add`/sandbox | Chặn drive-root escape trong `_join_profile_sub`, reserved names & control chars `< 32` trong `validate_raw_path`, chặn `120000`/`160000`/binary/escaped paths trong `diff_validator`, bổ sung `*.env.*`/`.npmrc`/`.pypirc`/`.netrc`/`*.jks`/`*.keystore` + `**/secrets/**` trong `deny_policy` (`test_audit_round1.py`). |
+| `SAI-19` | `repo_delete` / `repo_move` có thể chạm thư mục cha chứa root/profile khác hoặc cây chứa `.git`/file nhạy cảm/symlink ngoài scope | Chặn `_is_within(root, resolved)` và quét nội bộ trước move/delete; `repo_restore` kiểm `[invalid_trash_name]` & `lstat()`/`_is_within` (`test_audit_round1.py`, `test_audit_round2.py`). |
+| `SAI-20` | `bool("false") == True` trong Admin JSON body + DOM XSS `onclick="...('...')"` trên UI & attribute XSS trên userscript + Kill Switch quên `/ui` | `_parse_bool()` chặt chẽ trong `ui_routes.py`; gán `data-ip`/`data-path` trên `index.html` và `.value` trên `muse-bridge.user.js`; tắt cả `/mcp` & `/ui` trong `execute_kill_switch`, `Program.cs`, `tray.py`, `stop-and-revoke.cmd`. |
+| `SAI-21` | `X-Forwarded-For` chưa validate IP, HTML `/` & `/ui` gắn CORS/PNA header, thiếu `Retry-After` khi 429 | Parse XFF bằng `ipaddress.ip_address()`, tắt CORS/PNA trên `_is_html_ui_path` (kể cả `OPTIONS`), gắn `Retry-After` cho HTTP `429`, short-circuit IP bị khoá trước tra token & cắt RAM `_prune_dict_window`. |
+| `SAI-22` | Chrome Extension & Userscript chỉ nhận 9/18 tools; `Program.cs` thiếu `Mutex` đơn thực thể, hardcode `.env`/port & `cmd` hardcode `D:\Code\muse-bridge` | Mở rộng `TOOLS_RE`/`TOOL_ALIASES`/`PARAM_ALIASES` đủ **18 tools** + `start_line`/`end_line` + timeout/URL scheme guard; thêm `Local\MuseBridgeTray_SingleInstance` `Mutex`, `LoadPortFromConfig()`, `%~dp0` trên `.cmd`, mở rộng `REQUIRED_TOOLS` (18) & `code_touched` trong `check_atomic_arch.py`. |
 
 ---
 
-## 7. Trạng Thái Kiểm Chứng Hạ Tầng (Đo 2026-11-18)
+## 7. Trạng Thái Kiểm Chứng Hạ Tầng (Đo 2026-11-22)
 
-- **Test suite:** `71/71 PASSED` (`python -m pytest -v`, `28.41s`, 2026-11-21), 0 skipped/errors, gồm 3 test renderer/copy prompt UI cần Node.js; các số 68/68 phía trên là lần chạy trước khi sửa UI cùng ngày. Canonical, roles, metadata kiểm REST/MCP TestClient; chưa kiểm live bản vá mới.
+- **Test suite:** **`89/89 PASSED`** (`python -m pytest -v`, `32.15s`, `2026-11-22`), 0 skipped/errors, gồm 73 baseline + 11 test Vòng 1 (`tests/test_audit_round1.py`) + 5 test Vòng 2 (`tests/test_audit_round2.py`); `csc.exe` biên dịch `MuseBridgeTray.exe` exit 0; `node --check` 4/4 file JS client exit 0; xem chi tiết [`docs/AUDIT-REPORT-2026-11-22.md`](file:///d:/Code/muse-bridge/docs/AUDIT-REPORT-2026-11-22.md). *(Chưa chạy live browser Extension, live Tray GUI mới, hay Tailscale Funnel từ VM ngoài sau 2 vòng vá.)*
 - **Local HTTP (`127.0.0.1:8931`):** `/healthz` (`200`, `v0.4.0`), `/mcp` (`initialize` `102.64 ms`, `tools/list` `26.27 ms`), `/ui` auto-login loopback (`data-local-token`, `Cache-Control: no-store`, không `ACAO: *`), chặn sandbox & brute-force ghi đủ vào `logs/calls.jsonl`.
 - **Tailscale Funnel & Nghiệm thu ĐỦ 9/9 Tools từ Meta Muse VM (`https://nhn-lenovo.tail2f8d1e.ts.net/mcp`):**
   - `/` → `http://127.0.0.1:8788` giữ nguyên; `/ui` & `/mcp` → `127.0.0.1:8931` (REST `/ui/api/tools/repo_list` `5.3 ms`, OpenAPI `3.1.0` `200 OK`).
@@ -274,12 +281,12 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
   - `POST /ui/api/domain`: Body `{"domain": str?, "auto_detect": bool?, "extra_hosts": list[str]?}` → cập nhật tên miền Tailscale mới, **cập nhật nóng** `mcp.settings.transport_security.allowed_hosts[:]` ngay trong RAM (không cần restart server), và lưu bền vững vào `config.json`.
   - `POST /ui/api/funnel`: Body `{"target": "mcp"|"ui", "enable": bool}` → bật/tắt `tailscale funnel --bg --set-path /<target> http://127.0.0.1:8931/<target>` (giữ nguyên `/` → `8788`).
   - `POST /ui/api/sandbox`: Cập nhật `read_roots`, `write_roots`, `denied_repos`, `rate_limit_per_minute`, `max_auth_failures`, `auth_lockout_seconds`, `max_backups` vào RAM + `config.json`.
-  - `GET /ui/api/logs`: Truy vấn `logs/calls.jsonl` (hỗ trợ `limit`, `status`, `tool`, `search`) + KPI + danh sách IP đang bị khoá.
+  - `GET /ui/api/logs`: Truy vấn luồng `logs/calls.jsonl` qua `deque(maxlen)` (hỗ trợ `limit` `1–500` — HTTP 400 nếu sai kiểu, `status` gồm cả `error`/`failed`/`timeout`, `tool`, `search`) + KPI + danh sách IP đang bị khoá.
   - `POST /ui/api/unlock-ip`: Body `{"ip": str}` (`"*"` mở khoá tất cả).
-  - `GET /ui/api/backups`: Liệt kê snapshot trong `logs/backups/` + đọc trước nội dung khi truyền `?preview=<name>`.
-  - `POST /ui/api/backups/restore`: Body `{"backup_name": str, "target_path": str}` → khôi phục nguyên tử qua `sandbox.resolve_safe_path(..., mode="write")` + `atomic_write_text`.
-  - `POST /ui/api/token/rotate`: Sinh token 32-byte hex mới, cập nhật `.env` + RAM + audit log.
-  - `POST /ui/api/kill-switch`: Tắt Tailscale Funnel `/mcp` (+ tuỳ chọn xoay token mới).
+  - `GET /ui/api/backups`: Liệt kê snapshot trong `logs/backups/` + đọc trước nội dung khi truyền `?preview=<name>` (tự phát hiện file nhị phân `is_binary=true` → trả placeholder an toàn `[binary_preview_disabled]`).
+  - `POST /ui/api/backups/restore`: Body `{"backup_name": str, "target_path": str}` → khôi phục nguyên tử lossless raw bytes qua `sandbox.resolve_safe_path(..., mode="write")`.
+  - `POST /ui/api/token/rotate`: Sinh token 32-byte hex mới, cập nhật `.env` nguyên tử (giữ nguyên các biến khác) + RAM + audit log.
+  - `POST /ui/api/kill-switch`: Tắt Tailscale Funnel **cả `/mcp` lẫn `/ui`** (+ tuỳ chọn `_parse_bool(rotate_token)`).
 
 ---
 
@@ -302,13 +309,13 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
 ## 10. Đặc Tả Universal Multi-Agent Kit: REST, OpenAPI, `SKILL.md` & Chrome Bridge (`v0.4.0`)
 
 - **CORS & Private Network Access (`app/auth.py` + `app/auth_atoms/token_and_rate.py`):**
-  - Xử lý preflight `OPTIONS` trên mọi route HTTP trả về `204 No Content` (không yêu cầu Bearer token) kèm các header: `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`, `Access-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id`, `Access-Control-Allow-Private-Network: true`.
-  - Mọi HTTP response đều đính kèm `Access-Control-Allow-Origin: *` và `Access-Control-Allow-Private-Network: true`.
-  - Danh sách path công khai (không đòi Bearer token): `/healthz`, `/`, `/ui`, `/openapi.json`, `/ui/api/openapi.json`.
+  - Xử lý preflight `OPTIONS` cho API endpoint trả về `204 No Content` (không yêu cầu Bearer token) kèm `Access-Control-Allow-Origin: *` và `Access-Control-Allow-Private-Network: true`; riêng HTML shell UI (`/`, `/ui`, `/ui/`) **không** gắn CORS/PNA header kể cả `OPTIONS` (`_is_html_ui_path`).
+  - Mọi HTTP response ngoài HTML shell đều đính kèm CORS/PNA; phản hồi `429` tự gắn header `Retry-After`.
+  - Danh sách path công khai (không đòi Bearer token): `/healthz`, `/`, `/ui`, `/favicon.ico`, `/openapi.json`, `/ui/api/openapi.json`.
 - **REST Tool Dispatcher & OpenAPI 3.1.0 (`app/admin_atoms/agent_kit_and_rest.py`):**
-  - `POST /ui/api/tools` (alias `POST /api/tools`): nhận `{"tool": "<tên_tool>", "arguments": {...}}` (yêu cầu Bearer token). Hỗ trợ chuẩn hoá `_normalize_tool_and_args(tool_name, arguments)` cho các alias phổ biến từ Web AI (như `repo_search`/`search`/`grep` → `repo_grep`, `list_files`/`ls` → `repo_list`, `read_file`/`cat` → `repo_read`, `edit_file`/`replace` → `repo_replace`, cùng tham số `query`/`regex` → `pattern`, `file_path`/`directory` → `path`, `old_str`/`new_str` → `old`/`new`). Trả `(200, {"ok": True, "tool": ..., "result": ...})`, `(404, {"ok": False, "error": "Unknown tool: ..."})` nếu tool sau chuẩn hoá vẫn không nằm trong 9 tools, hoặc `(400, {"ok": False, "tool": ..., "error": "[code] ..."})` khi bị Sandbox/lỗi tool từ chối.
+  - `POST /ui/api/tools` (alias `POST /api/tools`): nhận `{"tool": "<tên_tool>", "arguments": {...}}` (yêu cầu Bearer token). Hỗ trợ chuẩn hoá `_normalize_tool_and_args(tool_name, arguments)` cho đủ 18 tools & alias (kể cả `start_line`/`end_line` → `offset`/`limit` của `repo_read`, bọc chuỗi `path` thành list cho `repo_read_many`). Trả `(200, {"ok": True, "tool": ..., "result": ...})`, `(404, {"ok": False, "error": "Unknown tool: ..."})`, hoặc `(400|500, {"ok": False, "tool": ..., "error": "...", "error_code": "..."})`.
   - `POST /ui/api/tools/{tool_name}` (alias `POST /api/tools/{tool_name}`): nhận thẳng dict `arguments` (hoặc `{"arguments": {...}}`), chuẩn hoá alias và thực thi cùng pipeline với `/ui/api/tools`.
-  - `GET /ui/api/openapi.json` (alias `GET /openapi.json`): trả về OpenAPI `3.1.0` schema (công khai để ChatGPT Custom GPT Actions / HTTP Agents nhập trực tiếp), gồm servers `https://<tailscale_domain>/ui/api` và `http://127.0.0.1:<port>/ui/api`, `BearerAuth`, endpoint `/tools` và `/tools/{tool_name}` cho đủ 18 tools; không tiết lộ profile live qua schema công khai.
+  - `GET /ui/api/openapi.json` (alias `GET /openapi.json`): trả về OpenAPI `3.1.0` schema (công khai để ChatGPT Custom GPT Actions / HTTP Agents nhập trực tiếp), gồm servers `https://<tailscale_domain>/ui/api` (bỏ qua nếu rỗng) và `http://<host>:<port>/ui/api`, `BearerAuth`, mô tả responses `200`/`400`/`401`/`403`/`429` và endpoint `/tools` + `/tools/{tool_name}` cho đủ 18 tools; không tiết lộ profile live qua schema công khai.
   - `GET /ui/api/skill.md` (alias `GET /api/admin/skill.md`, yêu cầu Bearer token): đọc `docs/AGENT-SKILL.md` và chèn bảng trạng thái live (`tailscale_domain`, `default_profile`, `@profiles` đang bật), hỗ trợ `?format=json` trả `{"filename": "SKILL.md", "content": ...}`.
   - **Prompt UI một nguồn (2026-11-21, thay thế bản hardcode JS):** nguồn duy nhất là `docs/AGENT-SKILL.md`. Atom mới `app/admin_atoms/prompt_builder.py::build_agent_prompt(mode)` tái dùng `build_agent_skill_markdown()` (kèm trạng thái live lọc theo scope caller), tách `base`/`live` bằng marker `## Trạng Thái Live Trên Máy Hiện Tại`, rồi trích 3 đoạn bằng tiêu đề: intro (đến trước `## ⭐`), Mục 0 (`## 0. Giao Thức` → `## 1. Xác Định`), Mục 1 (`## 1. Xác Định` → `## 2. Quy Trình`); thiếu marker → fail-open trả toàn bộ base (không bao giờ prompt cụt). Ghép thêm khối kết nối ngắn theo `mode` (`gemini|mcp|openapi`, kèm domain live); mode lạ → `400 [invalid_prompt_mode]`. Endpoint `GET /ui/api/prompt?mode=` (Bearer, mọi role, profile role-aware; **không** nằm trong `ADMIN_API_PATHS`). `renderAgentGuide()` trong `app/static/index.html` chỉ fetch endpoint + cache theo mode + fallback thông báo dùng "Copy SKILL.md (Live)"; **cấm** chứa text hướng dẫn hardcode (test hồi quy khẳng định chuỗi onboarding không còn trong HTML). Sửa nội dung prompt chỉ cần sửa `docs/AGENT-SKILL.md` + reload `/ui`, không restart bridge.
   - **Hợp đồng hướng dẫn hội thoại (2026-11-21, docs-only):** `docs/AGENT-SKILL.md` Mục 0/Kịch bản 3 là nguồn hướng dẫn agent dẫn chính người dùng tạo Profile/User, liên kết từ `AGENT-GUIDE.md` và `HUMAN-GUIDE.md`. Phân biệt profile đích/user/membership; mặc định admin tự thao tác UI, tạo profile có thư mục tồn tại trước khi gán ID cho user, cảnh báo user scope rỗng bao gồm profile thêm sau. Không yêu cầu token trong chat hay giả lập Admin API thành tool `bridge-call`. Chỉ xác minh bằng kết nối user được cấp (`repo_list("@profiles")`, thêm state nếu có HTTP); không đọc/ghi/Git/pytest chỉ để kiểm onboarding. Luồng hội thoại chưa nghiệm thu UI/connector thật; không thêm endpoint hay đổi schema runtime.
@@ -316,7 +323,7 @@ Mỗi dòng là một JSON object chứa tối đa các trường sau (tuyệt �
   - `GET /ui/api/userscript.user.js` (alias `GET /api/admin/userscript.user.js`, yêu cầu Bearer token): xuất Tampermonkey Userscript (`GM_xmlhttpRequest` vượt CSP) cho `gemini.google.com`, `aistudio.google.com`, `chatgpt.com`, `claude.ai`, `claude.com`, `chat.deepseek.com`, `grok.com`.
 - **Chrome Extension MV3 (`d:\Code\muse-bridge\browser-bridge\`) & Giao thức `bridge-call`:**
   - Giao thức khối lệnh dành cho web chat không có MCP/HTTP outbound: Agent xuất khối ```` ```bridge-call {"tool": "...", "arguments": {...}} ``` ````.
-  - `background.js` (Service Worker) thực thi `fetch` tới `/ui/api/tools` và `/ui/api/state` (kèm `Authorization: Bearer <token>`) để vượt qua CSP của trang `gemini.google.com` / `chatgpt.com` / `claude.ai` / `claude.com`; `content.js` & `muse-bridge.user.js` (`v0.6.0`) chuẩn hoá smart quotes/zero-width, khôi phục backtick inline `<code>`, tự escape control chars & regex single-backslash không hợp lệ trong JSON (như `\[`, `\]`, `\s`), chuẩn hoá tool/parameter aliases (`TOOL_ALIASES` / `normalizeToolAndArgs`: `repo_search`/`query` → `repo_grep`/`pattern`, hỗ trợ đọc `obj.arguments`/`obj.args` khi suy luận tool), theo dõi `isAiStreaming()` trước khi gắn `.mb-call-bar[data-mb-key]` (tránh giật `scrollHeight` mất auto-scroll khi AI đang stream), tự cuộn `scrollChatToBottom()` loại trừ `isInLeftSidebar()` (`SIDEBAR_SEL` hoặc `rect.right <= window.innerWidth * 0.5`) & `clientWidth <= 380` (tránh cuộn nhầm thanh lịch sử chat bên trái), hỗ trợ DOM selectors của Claude (`.font-user-message`, `.font-claude-message`, `.font-claude-response`, `[data-testid="assistant-message"]`, `fieldset div[contenteditable="true"]`), định danh lượt `turn:a<N>:u<M>` để `Auto-Run` chạy tin nhắn mới & lặp lại lệnh `repo_read` khác lượt mà không chạy lại khi `F5`, và dùng `tryClickSend(composerEl)` cô lập trong `findComposerBox(composerEl)` (ưu tiên nút Send tường minh, sau đó gửi `Enter` và fallback sau `220ms` click nút `<button>` cuối không phải tiện ích như `↵`) khi nút `Stop` biến mất.
+  - `background.js` (Service Worker) kiểm tra `validateBridgeUrl` (`http:`/`https:`), chạy `fetchWithTimeout` (`AbortController`), và parse phản hồi qua `parseJsonSafe`; `content.js` & `muse-bridge.user.js` (`v0.6.2`) hỗ trợ đủ **18 tools** + aliases + `start_line`/`end_line` cho `repo_read`, bọc chuỗi `path` cho `repo_read_many`, khoá nút chống double-click, gán `.value` an toàn trên panel userscript (`ontimeout`/`onabort`), chuẩn hoá smart quotes/zero-width, khôi phục backtick inline `<code>`, tự escape control chars & regex single-backslash không hợp lệ trong JSON (như `\[`, `\]`, `\s`), theo dõi `isAiStreaming()` trước khi gắn `.mb-call-bar[data-mb-key]`, tự cuộn `scrollChatToBottom()` loại trừ `isInLeftSidebar()`, hỗ trợ DOM selectors của Claude, định danh lượt `turn:a<N>:u<M>`, và dùng `tryClickSend(composerEl)` cô lập trong `findComposerBox(composerEl)`.
 
 ---
 

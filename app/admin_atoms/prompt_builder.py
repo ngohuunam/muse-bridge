@@ -67,7 +67,8 @@ def build_agent_prompt(mode: str) -> str:
     full = build_agent_skill_markdown()
     base, sep, after = full.partition(_LIVE_MARKER)
     live = (_LIVE_MARKER + after) if sep else ""
-    # Bỏ YAML frontmatter của file skill (metadata cho repo, không phải nội dung prompt).
+    # Bỏ YAML frontmatter của file skill (hỗ trợ cả BOM UTF-8 và CRLF).
+    base = base.lstrip("\ufeff").replace("\r\n", "\n")
     if base.startswith("---\n"):
         fm_end = base.find("\n---", 3)
         if fm_end >= 0:
@@ -78,7 +79,8 @@ def build_agent_prompt(mode: str) -> str:
     muc1 = _between(base, _MUC1_START, _MUC2_START)
     body = intro + muc0 + muc1 if muc0 is not None and muc1 is not None else base
 
-    domain = f"https://{_cfg_mod.settings.tailscale_domain}"
+    cfg = _cfg_mod.settings
+    domain = f"https://{cfg.tailscale_domain}" if cfg.tailscale_domain else f"http://{cfg.host}:{cfg.port}"
     parts = [body.rstrip()]
     if live:
         parts.append(live.strip())

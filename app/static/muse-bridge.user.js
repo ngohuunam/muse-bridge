@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Muse Bridge — Gemini & AI Web File Agent
 // @namespace    muse-bridge
-// @version      0.6.1
+// @version      0.6.2
 // @description  Kết nối gemini.google.com / aistudio / chatgpt / claude / deepseek / grok với muse-bridge trên máy Windows qua GM_xmlhttpRequest (vượt CSP).
 // @match        https://gemini.google.com/*
 // @match        https://aistudio.google.com/*
@@ -19,7 +19,7 @@
 // ==/UserScript==
 (function () {
   'use strict';
-  const TOOLS_RE = /^(repo_list|repo_read|repo_grep|repo_status|repo_diff|repo_write|repo_replace|repo_patch|repo_test)$/;
+  const TOOLS_RE = /^(repo_list|repo_read|repo_grep|repo_status|repo_diff|repo_write|repo_replace|repo_patch|repo_test|repo_delete|repo_commit|repo_push|repo_move|repo_restore|repo_read_many|repo_write_many|repo_read_binary|repo_write_binary)$/;
   const TOOL_ALIASES = {
     repo_search: 'repo_grep', search: 'repo_grep', grep: 'repo_grep', find_in_files: 'repo_grep', repo_find: 'repo_grep',
     list: 'repo_list', ls: 'repo_list', dir: 'repo_list', list_dir: 'repo_list', list_files: 'repo_list', repo_ls: 'repo_list', repo_dir: 'repo_list',
@@ -30,18 +30,36 @@
     status: 'repo_status', git_status: 'repo_status',
     diff: 'repo_diff', git_diff: 'repo_diff',
     test: 'repo_test', pytest: 'repo_test', run_tests: 'repo_test', run_test: 'repo_test',
+    delete: 'repo_delete', delete_file: 'repo_delete', remove: 'repo_delete', rm: 'repo_delete', unlink: 'repo_delete', repo_remove: 'repo_delete',
+    commit: 'repo_commit', git_commit: 'repo_commit',
+    push: 'repo_push', git_push: 'repo_push',
+    move: 'repo_move', rename: 'repo_move', mv: 'repo_move', repo_rename: 'repo_move',
+    restore: 'repo_restore', undelete: 'repo_restore', repo_undelete: 'repo_restore',
+    read_many: 'repo_read_many', repo_read_batch: 'repo_read_many',
+    write_many: 'repo_write_many', repo_write_batch: 'repo_write_many',
+    read_binary: 'repo_read_binary', repo_download: 'repo_read_binary',
+    write_binary: 'repo_write_binary', repo_upload: 'repo_write_binary', upload: 'repo_write_binary',
   };
   const PATH_ALIAS_KEYS = ['file_path', 'filepath', 'file', 'dir', 'directory', 'folder', 'root', 'target_path', 'repo'];
   const PARAM_ALIASES = {
     repo_grep: { path: PATH_ALIAS_KEYS, pattern: ['query', 'regex', 'search', 'q', 'keyword', 'term'], glob: ['include', 'file_pattern', 'filter'], max_results: ['limit', 'max_matches', 'top_k'] },
-    repo_list: { path: PATH_ALIAS_KEYS, depth: ['max_depth', 'levels'], max_entries: ['limit', 'max_results'] },
-    repo_read: { path: PATH_ALIAS_KEYS, start_line: ['start', 'from_line', 'line_start', 'offset'], end_line: ['end', 'to_line', 'line_end', 'limit'] },
+    repo_list: { path: PATH_ALIAS_KEYS, depth: ['max_depth', 'levels'] },
+    repo_read: { path: PATH_ALIAS_KEYS, offset: ['start_line', 'start', 'from_line', 'line_start'], limit: ['max_lines', 'count', 'lines'] },
     repo_write: { path: PATH_ALIAS_KEYS, content: ['text', 'body', 'data', 'new_content'], expected_sha256: ['sha256', 'hash'] },
     repo_replace: { path: PATH_ALIAS_KEYS, old: ['old_str', 'old_text', 'search', 'target', 'find'], new: ['new_str', 'new_text', 'replace', 'replacement'], expected_sha256: ['sha256', 'hash'] },
     repo_patch: { diff: ['patch', 'unified_diff', 'changes'], repo: ['path', 'project', 'repository'] },
     repo_status: { repo: ['path', 'project', 'repository'] },
     repo_diff: { repo: ['path', 'project', 'repository'] },
     repo_test: { repo: ['path', 'project', 'repository'] },
+    repo_delete: { path: PATH_ALIAS_KEYS, expected_sha256: ['sha256', 'hash'], recursive: ['force', 'recurse'] },
+    repo_commit: { repo: ['project', 'repository'], message: ['msg', 'commit_message'], exclude: ['excludes', 'skip'] },
+    repo_push: { repo: ['project', 'repository'], remote: ['upstream'], branch: ['ref'] },
+    repo_move: { path: PATH_ALIAS_KEYS, new_path: ['dest', 'destination', 'target', 'new_name'], expected_sha256: ['sha256', 'hash'] },
+    repo_restore: { trash_name: ['name', 'trash', 'entry'], dest_path: ['dest', 'destination', 'target', 'path'] },
+    repo_read_many: { paths: ['files', 'path', 'file_paths'] },
+    repo_write_many: { files: ['items', 'batch'] },
+    repo_read_binary: { path: PATH_ALIAS_KEYS, offset: ['start', 'byte_offset'], chunk_bytes: ['chunk', 'size', 'length'] },
+    repo_write_binary: { path: PATH_ALIAS_KEYS, data_base64: ['data', 'base64', 'content_base64'], expected_sha256: ['sha256', 'hash'] },
   };
   function normalizeToolAndArgs(rawTool, rawArgs) {
     const clean = String(rawTool || '').trim().toLowerCase();
@@ -57,6 +75,18 @@
           }
         }
       }
+    }
+    if (tool === 'repo_read' && !('limit' in out)) {
+      for (const ek of ['end_line', 'to_line', 'line_end', 'end']) {
+        if (ek in out && Number.isFinite(Number(out[ek]))) {
+          const st = Math.max(1, Number(out.offset || 1) || 1);
+          out.limit = Math.max(1, Math.trunc(Number(out[ek]) - st + 1));
+          break;
+        }
+      }
+    }
+    if (tool === 'repo_read_many' && typeof out.paths === 'string') {
+      out.paths = [out.paths];
     }
     return { tool, args: out };
   }
@@ -99,6 +129,8 @@
           catch (e) { resolve({ status: r.status, body: { ok: false, error: r.responseText } }); }
         },
         onerror: () => reject(new Error('Không kết nối được tới ' + cfg.url)),
+        ontimeout: () => reject(new Error('Hết thời gian kết nối tới ' + cfg.url)),
+        onabort: () => reject(new Error('Kết nối tới ' + cfg.url + ' bị huỷ')),
       });
     });
   }
@@ -279,7 +311,7 @@
 
   const TAG_RE = /\[MUSE_BRIDGE_CALL\s+tool\s*=\s*["']?([a-z_]+)["']?\s*\]([\s\S]*?)\[\/MUSE_BRIDGE_CALL\]/gi;
   const OPEN_TAG_RE = /\[MUSE_BRIDGE_CALL\s+tool\s*=\s*["']?([a-z_]+)["']?\s*\]/gi;
-  const TOOL_HINT_RE = /(MUSE_BRIDGE_CALL|bridge-call|\brepo_(?:list|read|grep|status|diff|write|replace|patch|test|search|find|ls|dir|cat|view|edit)\b|\b(?:read_file|write_file|edit_file|list_files|list_dir|find_in_files)\b)/i;
+  const TOOL_HINT_RE = /(MUSE_BRIDGE_CALL|bridge-call|\brepo_(?:list|read|grep|status|diff|write|replace|patch|test|delete|commit|push|move|restore|read_many|write_many|read_binary|write_binary|search|find|ls|dir|cat|view|edit)\b|\b(?:read_file|write_file|edit_file|delete_file|list_files|list_dir|find_in_files)\b)/i;
   const isUser = (el) => Boolean(el.closest('[data-message-author-role="user"], [data-turn="user"], [data-testid="user-message"], .font-user-message, user-query, .user-message, #mb-dock, textarea, [contenteditable="true"]'));
 
   const normText = (s) => String(s || '')
@@ -395,6 +427,11 @@
     const hasPathLike = 'path' in probe || 'file_path' in probe || 'filepath' in probe || 'file' in probe;
     let inferred = null;
     if ('edits' in probe || (('old' in probe || 'old_str' in probe || 'old_text' in probe) && hasPathLike)) inferred = 'repo_replace';
+    else if ('data_base64' in probe && hasPathLike) inferred = 'repo_write_binary';
+    else if ('chunk_bytes' in probe && hasPathLike) inferred = 'repo_read_binary';
+    else if ('files' in probe && Array.isArray(probe.files)) inferred = 'repo_write_many';
+    else if ('new_path' in probe && hasPathLike) inferred = 'repo_move';
+    else if ('trash_name' in probe || 'dest_path' in probe) inferred = 'repo_restore';
     else if (('content' in probe || 'text' in probe) && hasPathLike) inferred = 'repo_write';
     else if (('diff' in probe && typeof probe.diff === 'string') || ('patch' in probe && typeof probe.patch === 'string')) inferred = 'repo_patch';
     else if (('pattern' in probe && typeof probe.pattern === 'string') || ('query' in probe && typeof probe.query === 'string') || ('regex' in probe && typeof probe.regex === 'string')) inferred = 'repo_grep';
@@ -579,7 +616,12 @@
     btn.textContent = '▶ Chạy trên máy (' + spec.tool + ')';
     btn.style.cssText = 'background:#2563eb;color:#fff;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-weight:600';
     const st = document.createElement('span');
-    btn.onclick = () => runBlock(getLatest() || spec, st);
+    btn.onclick = async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try { await runBlock(getLatest() || spec, st); }
+      finally { btn.disabled = false; }
+    };
     bar.append(btn, st);
     bar._mbSpec = spec;
     bar._mbStatus = st;
@@ -729,13 +771,16 @@
     const dock = document.createElement('div');
     dock.id = 'mb-dock';
     dock.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:99999;background:#fff;color:#0f172a;border:1px solid #cbd5e1;border-radius:12px;padding:10px 12px;box-shadow:0 8px 24px rgba(15,23,42,.12);font:12px system-ui;width:270px';
-    dock.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🔌 Muse Bridge <span style="color:#64748b;font-weight:500">v0.6.1</span></b><label style="cursor:pointer"><input id="mb-auto" type="checkbox" ${cfg.autoRun ? 'checked' : ''}> Auto-Run</label></div>
-      <input id="mb-url" value="${cfg.url}" placeholder="Bridge URL" style="width:100%;box-sizing:border-box;padding:5px;margin-bottom:5px;border:1px solid #cbd5e1;border-radius:6px">
-      <input id="mb-tok" type="password" value="${cfg.token}" placeholder="MUSE_BRIDGE_TOKEN" style="width:100%;box-sizing:border-box;padding:5px;margin-bottom:6px;border:1px solid #cbd5e1;border-radius:6px">
+    dock.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🔌 Muse Bridge <span style="color:#64748b;font-weight:500">v0.6.2</span></b><label style="cursor:pointer"><input id="mb-auto" type="checkbox"> Auto-Run</label></div>
+      <input id="mb-url" placeholder="Bridge URL" style="width:100%;box-sizing:border-box;padding:5px;margin-bottom:5px;border:1px solid #cbd5e1;border-radius:6px">
+      <input id="mb-tok" type="password" placeholder="MUSE_BRIDGE_TOKEN" style="width:100%;box-sizing:border-box;padding:5px;margin-bottom:6px;border:1px solid #cbd5e1;border-radius:6px">
       <button id="mb-run-last" style="width:100%;background:#16a34a;color:#fff;border:none;border-radius:6px;padding:6px;margin-bottom:5px;font-weight:600;cursor:pointer">▶ Quét &amp; chạy lệnh cuối</button>
       <button id="mb-save" style="width:100%;background:#2563eb;color:#fff;border:none;border-radius:6px;padding:6px;font-weight:600;cursor:pointer">Lưu cấu hình Bridge</button>
       <div id="mb-status" style="color:#64748b;font-size:11px;margin-top:4px"></div>`;
     document.body.appendChild(dock);
+    dock.querySelector('#mb-url').value = cfg.url;
+    dock.querySelector('#mb-tok').value = cfg.token;
+    dock.querySelector('#mb-auto').checked = Boolean(cfg.autoRun);
     dock.querySelector('#mb-run-last').onclick = () => {
       scan();
       if (!latestPageCall) {

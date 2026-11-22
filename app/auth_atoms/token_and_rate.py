@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import os
 import re
 import time
@@ -24,12 +25,16 @@ CORS_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 )
 
 
+def _is_html_ui_path(path: str) -> bool:
+    return path.rstrip("/") in ("", "/ui")
+
+
 def wrap_cors_send(
     send: Callable[[dict[str, Any]], Awaitable[None]],
     path: str = "",
 ) -> Callable[[dict[str, Any]], Awaitable[None]]:
     """Bọc ASGI send để gắn CORS & PNA lên API (tắt ACAO: * trên HTML / và /ui)."""
-    if path in ("/", "/ui"):
+    if _is_html_ui_path(path):
         return send
     cors_map = {k.lower(): (k, v) for k, v in CORS_HEADERS}
 
@@ -46,9 +51,13 @@ def wrap_cors_send(
     return _send_with_cors
 
 
-async def send_cors_preflight(send: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
-    """Trả ngay HTTP 204 cho CORS preflight OPTIONS (kể cả Chrome Private Network Access)."""
-    await send({"type": "http.response.start", "status": 204, "headers": list(CORS_HEADERS)})
+async def send_cors_preflight(
+    send: Callable[[dict[str, Any]], Awaitable[None]],
+    path: str = "",
+) -> None:
+    """Trả ngay HTTP 204 cho CORS preflight OPTIONS (tắt CORS trên HTML / và /ui)."""
+    headers = [] if _is_html_ui_path(path) else list(CORS_HEADERS)
+    await send({"type": "http.response.start", "status": 204, "headers": headers})
     await send({"type": "http.response.body", "body": b""})
 
 
@@ -61,8 +70,14 @@ def client_ip_from_scope(scope: Scope, headers: Mapping[str, str]) -> str:
 async def send_json_error(
     scope: Scope, receive: Receive, send: Send, payload: dict[str, Any], status: int
 ) -> None:
-    """Gửi JSON response lỗi (kèm WWW-Authenticate khi 401) trực tiếp qua ASGI."""
-    headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+    """Gửi JSON response lỗi (kèm WWW-Authenticate khi 401, Retry-After khi 429) trực tiếp qua ASGI."""
+    headers: dict[str, str] | None = None
+    if status == 401:
+        headers = {"WWW-Authenticate": "Bearer"}
+    elif status == 429:
+        retry = payload.get("retry_after")
+        retry_val = max(1, int(retry)) if isinstance(retry, (int, float)) and not isinstance(retry, bool) and retry > 0 else 60
+        headers = {"Retry-After": str(retry_val)}
     await JSONResponse(payload, status_code=status, headers=headers)(scope, receive, send)
 
 
@@ -71,14 +86,18 @@ def authorize_request(
 ) -> dict[str, Any]:
     """Quyết định truy cập HTTP: trả {'ip','user'} nếu ĐẠT, ngược lại {'status','payload'} chặn.
 
-    Thứ tự kiểm: IP lockout → Bearer identity (owner/user) → gate Admin API (403)
-    → rate limit theo user. Mọi nhánh chặn đều ghi audit log.
+    Thứ tự kiểm: IP lockout (remote chặn ngay trước khi quét token) → Bearer identity
+    → gate Admin API (403) → rate limit theo user. Mọi nhánh chặn đều ghi audit log.
     """
     ip = client_ip_from_scope(scope, headers)
+    is_loopback = ip in ("127.0.0.1", "::1")
+    if not is_loopback and guard.is_ip_locked(ip):
+        guard.log_auth_event(ip=ip, status="ip_locked", reason="ip_locked", user=None)
+        return {"status": 429, "payload": {"error": "ip_locked", "detail": "IP temporarily locked"}}
     identity = guard.resolve_token_identity(headers.get("authorization"))
     user, token_ok = identity.get("user"), bool(identity.get("ok"))
     uid = str(user.get("id")) if user else None
-    if guard.is_ip_locked(ip) and not (ip in ("127.0.0.1", "::1") and token_ok):
+    if guard.is_ip_locked(ip) and not (is_loopback and token_ok):
         guard.log_auth_event(ip=ip, status="ip_locked", reason="ip_locked", user=uid)
         return {"status": 429, "payload": {"error": "ip_locked", "detail": "IP temporarily locked"}}
     if not token_ok:
@@ -101,7 +120,7 @@ def extract_client_ip(
     headers: Mapping[str, str],
     client_host: str | None = None,
 ) -> str:
-    """Trích IP client thực (chỉ tin X-Forwarded-For khi kết nối trực tiếp từ loopback)."""
+    """Trích IP client thực (chỉ tin X-Forwarded-For từ loopback và phải parse được ipaddress)."""
     if client_host in _TRUSTED_PROXY_HOSTS:
         xff = ""
         for k, v in headers.items():
@@ -111,7 +130,10 @@ def extract_client_ip(
         if xff:
             first = xff.split(",")[0].strip()
             if first:
-                return first
+                try:
+                    return str(ipaddress.ip_address(first))
+                except ValueError:
+                    pass
     return client_host or "127.0.0.1"
 
 
@@ -178,12 +200,23 @@ def is_ip_locked(self: Any, ip: str, now: float | None = None) -> bool:
         return False
 
 
+def _prune_dict_window(bucket: dict[str, list[float]], cutoff: float) -> None:
+    if len(bucket) <= 256:
+        return
+    for key in [k for k, vals in bucket.items() if not any(t > cutoff for t in vals)]:
+        bucket.pop(key, None)
+
+
 def record_auth_failure(self: Any, ip: str, now: float | None = None) -> int:
     """Ghi nhận 1 lần sai token cho IP và kích hoạt khoá nếu đạt ngưỡng."""
     ts = time.time() if now is None else float(now)
     ttl = float(self.settings.auth_lockout_seconds)
     limit = int(self.settings.max_auth_failures)
     with self._state_lock:
+        _prune_dict_window(self._failures, ts - ttl)
+        if len(self._lockouts) > 256:
+            for k in [key for key, u in self._lockouts.items() if ts >= u]:
+                self._lockouts.pop(k, None)
         hist = [t for t in self._failures.get(ip, []) if ts - t < ttl]
         hist.append(ts)
         self._failures[ip] = hist
@@ -209,6 +242,7 @@ def check_rate_limit(
     ts = time.time() if now is None else float(now)
     effective = int(limit) if limit else int(self.settings.rate_limit_per_minute)
     with self._state_lock:
+        _prune_dict_window(self._rate_hits, ts - 60.0)
         hits = [t for t in self._rate_hits.get(token_key, []) if ts - t < 60.0]
         if len(hits) >= effective:
             self._rate_hits[token_key] = hits

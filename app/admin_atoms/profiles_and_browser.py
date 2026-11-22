@@ -11,6 +11,7 @@ import app.auth as _auth_mod
 import app.config as _cfg_mod
 import app.sandbox as _sb_mod
 from app.admin_atoms.sandbox_and_backups import save_settings_to_disk
+from app.auth_atoms.user_store import normalize_users
 from app.config import BridgeSettings
 
 _ID_RE = re.compile(r"[^a-z0-9_-]+")
@@ -75,12 +76,16 @@ def ensure_default_profiles(cfg: BridgeSettings) -> list[dict[str, Any]]:
                 "description": str(item.get("description") or "").strip(),
             })
 
-    if cleaned and not any(p["is_default"] for p in cleaned):
-        cleaned[0]["is_default"] = True
+    default_assigned = False
     for p in cleaned:
-        if p["is_default"]:
+        if p["is_default"] and not default_assigned:
+            default_assigned = True
             cfg.default_profile = p["id"]
-            break
+        else:
+            p["is_default"] = False
+    if cleaned and not default_assigned:
+        cleaned[0]["is_default"] = True
+        cfg.default_profile = cleaned[0]["id"]
 
     cfg.profiles = cleaned
     return cleaned
@@ -228,8 +233,17 @@ def delete_profile(profile_id: str) -> dict[str, Any]:
             cfg.profiles[0]["is_default"] = True
 
     sync_roots_from_profiles(cfg)
+    referenced_by = [
+        u["id"] for u in normalize_users(getattr(cfg, "users", []))
+        if pid in (u.get("allowed_profiles") or [])
+    ]
     _auth_mod.auth_guard.log_tool_call(tool="admin_delete_profile", status="ok", repo=pid)
-    return {"deleted": pid, "profiles": list(cfg.profiles), "default_profile": cfg.default_profile}
+    return {
+        "deleted": pid,
+        "profiles": list(cfg.profiles),
+        "default_profile": cfg.default_profile,
+        "referenced_by_users": referenced_by,
+    }
 
 
 def browse_directories(raw_path: str | None = None) -> dict[str, Any]:
@@ -242,6 +256,7 @@ def browse_directories(raw_path: str | None = None) -> dict[str, Any]:
             drives = ["/"]
         return {"current": "", "parent": None, "dirs": [{"name": d, "path": d} for d in drives]}
 
+    _sb_mod.sandbox.validate_raw_path(clean)
     target = Path(clean).resolve(strict=False)
     if not target.is_dir():
         raise ValueError(f"Directory does not exist: {clean}")

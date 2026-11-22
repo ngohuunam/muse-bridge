@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -17,12 +17,16 @@ def load_dotenv_file(env_path: Path | None = None) -> dict[str, str]:
     loaded: dict[str, str] = {}
     if not target.is_file():
         return loaded
-    for raw in target.read_text(encoding="utf-8").splitlines():
+    for raw in target.read_text(encoding="utf-8-sig").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        k, v = k.strip(), v.strip().strip('"').strip("'")
+        k, v = k.strip(), v.strip()
+        if k.startswith("export "):
+            k = k[7:].strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+            v = v[1:-1]
         if k:
             os.environ.setdefault(k, v)
             loaded[k] = v
@@ -63,12 +67,14 @@ class BridgeSettings:
         cfg_file = config_path or (BASE_DIR / "config.json")
         if not cfg_file.is_file():
             cfg_file = BASE_DIR / "config.example.json"
-        data: dict[str, Any] = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.is_file() else {}
+        data: dict[str, Any] = json.loads(cfg_file.read_text(encoding="utf-8-sig")) if cfg_file.is_file() else {}
         valid_keys = {f.name for f in cls.__dataclass_fields__.values()}
         filtered = {k: v for k, v in data.items() if k in valid_keys}
         if "logs_dir" in filtered:
             filtered["logs_dir"] = Path(filtered["logs_dir"])
-        if not filtered.get("token"):
+        if "port" in filtered:
+            filtered["port"] = max(1, min(int(filtered["port"]), 65535))
+        if not str(filtered.get("token") or "").strip():
             filtered["token"] = os.environ.get("MUSE_BRIDGE_TOKEN", "")
         return cls(**filtered)
 

@@ -56,7 +56,7 @@ def repo_grep(
             except OSError:
                 continue
             for child in children:
-                if child.name in (".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"):
+                if child.name.lower() in (".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"):
                     continue
                 try:
                     safe = sb.resolve_safe_path(str(child), mode="read", must_exist=True)
@@ -70,9 +70,18 @@ def repo_grep(
                     if arg_size > 24_000:
                         raise ValueError("[search_scope_too_large] Search a narrower authorized directory")
         if not targets:
-            return {"pattern": pattern, "root": str(root), "matches": [], "count": 0, "truncated": False}
+            ag.log_tool_call(
+                tool="repo_grep", status="ok", path=str(root), size_bytes=0,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+            )
+            return {"pattern": pattern, "root": str(root).replace("\\", "/"), "matches": [], "count": 0, "truncated": False}
 
-    limit = max(1, min(int(max_results), 200))
+    if isinstance(max_results, bool):
+        raise ValueError("[invalid_argument] max_results must be an integer")
+    try:
+        limit = max(1, min(int(max_results), 200))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("[invalid_argument] max_results must be an integer") from exc
     cmd = [
         "rg",
         "--line-number",
@@ -81,6 +90,8 @@ def repo_grep(
         "--color=never",
         "--max-filesize",
         "2M",
+        "--max-count",
+        str(limit + 1),
         "--glob",
         "!.git/**",
         "--glob",
@@ -114,6 +125,12 @@ def repo_grep(
             duration_ms=(time.perf_counter() - t0) * 1000,
         )
         raise ValueError("[timeout_killed] ripgrep exceeded timeout") from exc
+    except OSError as exc:
+        ag.log_tool_call(
+            tool="repo_grep", status="error", path=str(root), reason="rg_error",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[rg_error] ripgrep failed to start: {exc}") from exc
 
     if proc.returncode not in (0, 1):
         err_msg = "ripgrep failed" if restricted else (proc.stderr.strip() or f"ripgrep failed with code {proc.returncode}")

@@ -2,6 +2,40 @@
 
 Mọi thay đổi quan trọng của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.6.2] - 2026-11-22
+
+### Security & Fixed — Code Review & Security Audit 2 Vòng (`2026-11-22`, 40 Bugs + 40 Cải Tiến)
+
+> Xem báo cáo chi tiết đầy đủ tại [`docs/AUDIT-REPORT-2026-11-22.md`](file:///d:/Code/muse-bridge/docs/AUDIT-REPORT-2026-11-22.md).
+
+- **Sandbox & NTFS (`app/sandbox_atoms/`):**
+  - `ntfs_and_roots.py`: thêm `_join_profile_sub` chặn `@profile//outside` và `@profile/C:/...` (lỗi ghép path ổ đĩa trên Windows); chặn reserved Windows device names (`CON`, `NUL`, `AUX`, `COM1–9`, `LPT1–9`), control chars `< 32`, và UNC có khoảng trắng đầu (`validate_raw_path`); bọc `(OSError, ValueError)` cho path cấu hình hỏng; chuẩn hoá kiểm scope trước existence trong `resolve_repo_root`.
+  - `deny_policy.py`: bổ sung `*.env.*`, `.npmrc`, `.pypirc`, `.netrc`, `*.jks`, `*.keystore`; thống nhất `_GIT_EXCLUDE_PATTERNS` từ `_DENIED_FILE_PATTERNS` + thư mục lồng (`**/secrets/**`, `**/credentials/**`, `**/.zcode/**`) cho `build_git_exclude_pathspecs`.
+  - `diff_validator.py`: chặn `mode 160000` (submodule), `GIT binary patch`, `Binary files ... differ`, và đường dẫn C-escaped (`"..."` / `\`); cắt `\t<timestamp>` hợp lệ ở dòng `---`/`+++`.
+  - `atomic_io_and_backup.py`: retry 3 lần (25ms) khi `os.replace` gặp `PermissionError` trên Windows; chống race `FileNotFoundError` trong `prune_backups`.
+- **Auth, Config & Audit (`app/config.py`, `app/auth.py`, `app/auth_atoms/`):**
+  - `config.py`: hỗ trợ UTF-8 BOM (`utf-8-sig`) và tiền tố `export ` trong `.env`, chỉ bóc ngoặc khớp đầu-cuối, fallback về biến môi trường khi `token` trong `config.json` toàn khoảng trắng, kẹp `port` `[1, 65535]`.
+  - `token_and_rate.py` + `auth.py`: kiểm parse `X-Forwarded-For` qua `ipaddress.ip_address()`, tắt CORS/PNA header trên HTML UI shell (`/`, `/ui`, `/ui/` kể cả `OPTIONS` qua `_is_html_ui_path` & `send_cors_preflight`), short-circuit IP remote bị khoá trước khi tra token, dọn `_failures`/`_lockouts`/`_rate_hits` khi vượt 256 khoá (`_prune_dict_window`), gắn HTTP header `Retry-After` cho phản hồi `429`.
+  - `user_store.py` & `audit_logger.py`: fail-closed role lạ về `"guest"`, cấm tạo/đặt `id == "owner"`, strict `_parse_rate` (từ chối `bool`/âm/`>5000`), kẹp `duration_ms >= 0.0`.
+- **18 MCP Tools (`app/main.py`, `app/tool_atoms/`):**
+  - `main.py`: chốt `_REGISTERED_TOOLS` tuple một nguồn cho `/healthz` (`"tools": 18`).
+  - `delete_tools.py` & `move_tools.py`: cấm xoá/di chuyển thư mục cha của mọi root/profile/denied_repo (`_is_within`), thư mục chứa `.git`, symlink thoát scope hoặc file nhạy cảm; `repo_restore` chặn `:`, `\x00`, trailing `.`/space (`[invalid_trash_name]`), kiểm `lstat()` + symlink (`[symlink_escape]`); dọn `_prune_trash` dùng `lstat()`.
+  - `write_tools.py` & `binary_tools.py`: kiểm `isinstance(content, str)` (`[invalid_argument]`), validate `edits` dict + int `count` (`[invalid_edit]`), đọc file 1 lần trong `repo_replace`, dời `create_backup_snapshot` xuống **sau** `git apply --check`, `_clean_git_env()` + ghi `_atomic_write_bytes`; `binary_tools.py` chặn `offset < 0` (`[invalid_offset]`), bắt buộc `expected_sha256` fail trên file chưa có (`[sha256_mismatch]`), đọc+hash trong 1 file handle, ghi `sha256_before`, retry 3x `os.replace`.
+  - `git_read_tools.py` & `git_write_tools.py`: `_clean_git_env()`, `-c core.quotepath=false`, tách diff bằng regex `(?m)^(?=diff --git )`, truyền `*specs` exclude deny list khi stage subdir, hỗ trợ unstage khi repo unborn HEAD (`git rm --cached`), ghi audit `error`/`timeout` khi `repo_commit`/`repo_push` thất bại.
+  - `read_fs_tools.py`, `search_tools.py`, `batch_tools.py`, `exec_tools.py`: lọc `.git` không phân biệt hoa thường, giới hạn 20 MB (`[file_too_large]`), đọc `read_bytes()` 1 lần; `--max-count (limit+1)` + audit khi scope rg rỗng; ngân sách UTF-8 bytes & chống trùng đường dẫn + `bytes_returned` trong `*_many`; mở rộng danh sách env secret cần xoá + head+tail truncation giữ tóm tắt pytest + diệt cây tiến trình khi exception bất ngờ.
+- **Admin API, REST & Web UI (`app/admin_atoms/`, `app/static/index.html`):**
+  - `ui_routes.py`: sửa lỗi `bool("false") == True` bằng `_parse_bool()`, thêm IPv6 `[::1]` + `forwarded`/`x-real-ip` check ở `_is_direct_loopback`, header bảo mật (`nosniff`, `DENY`, `no-referrer`), trả 400 cho `?limit=` sai.
+  - `agent_kit_and_rest.py` & `prompt_builder.py`: ánh xạ `start_line`/`end_line` → `offset`/`limit` (`repo_read`), bọc chuỗi `paths` cho `repo_read_many`, trích `"error_code"` có cấu trúc qua `_error_payload`, khai báo `400`/`401`/`403`/`429` trong OpenAPI, strip BOM+CRLF frontmatter.
+  - `domain_and_funnel.py`, `sandbox_and_backups.py`, `profiles_and_browser.py`, `users_admin.py`: Kill Switch tắt **cả `/mcp` và `/ui`**, khoá nguyên tử `_CONFIG_SAVE_LOCK` cho `config.json` & `.env`, `query_audit_logs` đọc luồng bằng `deque(maxlen=clamped)` (O(1) RAM cho kết quả), phát hiện file nhị phân trong backup preview (`is_binary`, `[binary_preview_disabled]`) và restore binary lossless, giữ bất biến duy nhất 1 `is_default`, đồng bộ `cfg.users` ngay sau CRUD, từ chối `update_user` với `name` rỗng (`[invalid_user]`).
+  - `app/static/index.html`: vá DOM XSS (`data-ip` / `data-path` thay cho inline string interpolation), `PROMPT_CACHE.clear()` khi sửa profile/domain, polling theo `document.hidden`, thêm cột `User` (`l.user`) và `<option>error/failed/timeout</option>` trong tab Nhật ký.
+- **Web Chat Extension, Userscript, Tray Win32 & Scripts (`browser-bridge/`, `muse-bridge.user.js`, `src_tray/`, `tray.py`, `*.cmd`, `scripts/`):**
+  - `content.js` & `muse-bridge.user.js`: nâng cấp từ 9 lên **đủ 18 MCP tools** + alias + `start_line`/`end_line` + bọc `repo_read_many`, chống double-click, vá DOM XSS gán `.value` trên panel userscript + `ontimeout`/`onabort`.
+  - `background.js` & `popup.js`: thêm `validateBridgeUrl`, `fetchWithTimeout` (`AbortController`), `parseJsonSafe`, kiểm `chrome.runtime.lastError`.
+  - `src_tray/Program.cs` (601 dòng) & `tray.py` & `*.cmd`: thêm `Mutex` đơn thực thể (`Local\MuseBridgeTray_SingleInstance`), đọc port động từ `config.json`, kẹp tooltip `≤ 63` ký tự, xoá hardcode đường dẫn `.env` / `%~dp0`, xoay token `.env` giữ nguyên các biến khác, Kill Switch tắt **cả `/mcp` & `/ui`**.
+  - `scripts/check_atomic_arch.py`: mở rộng `REQUIRED_TOOLS` lên đủ 18 tools và theo dõi thêm `tray.py`, `browser-bridge/`, `src_tray/` trong `code_touched`.
+- **Tests (`tests/`):** bổ sung `tests/test_audit_round1.py` (11 tests) và `tests/test_audit_round2.py` (5 tests), đổi tên `test_all_atom_modules_exist_and_under_400_lines` (`test_atomic_architecture.py`). Chạy sau bản vá cuối: **`python -m pytest -v` → 89 passed (`28.57s`, 0 skipped/errors)**; `csc.exe` build `MuseBridgeTray.exe` exit 0; `node --check` 4/4 JS files exit 0; `check_atomic_arch.py --strict-code` PASS.
+- **Version bump 0.6.1 → 0.6.2 (2026-11-22):** đồng bộ `app/config.py` `VERSION = "0.6.2"`, `src_tray/Version.g.cs` + build `MuseBridgeTray.exe`, client cosmetic (`browser-bridge/manifest.json`, `browser-bridge/content.js`, `app/static/muse-bridge.user.js`), và toàn bộ docs (`CHANGELOG.md`, `README.md`, `SPEC.md`, `AGENTS.md`, `PLAN.md`, `docs/*`).
+
 ## [0.6.1] - 2026-11-21
 
 ### Changed — Prompt UI một nguồn từ `docs/AGENT-SKILL.md` (2026-11-21)

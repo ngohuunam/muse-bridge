@@ -1,7 +1,10 @@
 """Tool atoms sửa và vá tệp: repo_write, repo_replace, repo_patch."""
 from __future__ import annotations
 
+import hashlib
+import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -9,6 +12,27 @@ from typing import Any
 import app.auth as _auth_mod
 import app.sandbox as _sb_mod
 from app.sandbox_atoms.ntfs_and_roots import SandboxError
+
+_SECRET_ENV_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE", "AUTH")
+
+
+def _clean_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not any(m in k.upper() for m in _SECRET_ENV_MARKERS)}
+
+
+def _atomic_write_bytes(path: Path, payload: bytes) -> None:
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        ) as handle:
+            tmp_name = handle.name
+            handle.write(payload)
+        os.replace(tmp_name, path)
+    except Exception:
+        if tmp_name and os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
 
 
 def repo_write(
@@ -21,6 +45,8 @@ def repo_write(
     sb = _sb_mod.sandbox
     ag = _auth_mod.auth_guard
     ag.assert_tool_allowed(_auth_mod.CURRENT_USER.get(), "repo_write")
+    if not isinstance(content, str):
+        raise ValueError("[invalid_argument] content must be a string")
 
     try:
         resolved = sb.resolve_safe_path(path, mode="write", must_exist=False)
@@ -80,17 +106,20 @@ def repo_replace(
     if not resolved.is_file():
         raise ValueError(f"[invalid_ntfs_path] Not a regular file: {resolved}")
 
-    cur_meta = sb.compute_file_meta(resolved)
-    if not expected_sha256 or expected_sha256.strip().lower() != cur_meta["sha256"].lower():
+    raw_bytes = resolved.read_bytes()
+    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+    if not expected_sha256 or expected_sha256.strip().lower() != actual_sha.lower():
         ag.log_tool_call(
             tool="repo_replace", status="denied", path=str(resolved),
-            sha256_before=cur_meta["sha256"], reason="sha256_mismatch",
+            sha256_before=actual_sha, reason="sha256_mismatch",
             duration_ms=(time.perf_counter() - t0) * 1000,
         )
         raise ValueError(f"[sha256_mismatch] SHA-256 mismatch for {resolved.name}")
 
     edit_list: list[dict[str, Any]]
     if edits is not None:
+        if not isinstance(edits, list):
+            raise ValueError("[invalid_edit] edits must be a list of edit objects")
         edit_list = list(edits)
     elif old is not None and new is not None:
         edit_list = [{"old": old, "new": new, "count": count}]
@@ -106,12 +135,35 @@ def repo_replace(
         working = str(content).replace("\r\n", "\n")
         total_replacements = 1
     else:
-        working = resolved.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
+        working = raw_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
         total_replacements = 0
         for idx, item in enumerate(edit_list):
+            if not isinstance(item, dict):
+                ag.log_tool_call(
+                    tool="repo_replace", status="denied", path=str(resolved),
+                    sha256_before=actual_sha, reason="invalid_edit",
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                )
+                raise ValueError(f"[invalid_edit] Edit #{idx + 1} must be an object")
+            raw_cnt = item.get("count", 1)
+            if isinstance(raw_cnt, bool):
+                ag.log_tool_call(
+                    tool="repo_replace", status="denied", path=str(resolved),
+                    sha256_before=actual_sha, reason="invalid_edit",
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                )
+                raise ValueError(f"[invalid_edit] Edit #{idx + 1} count must be an integer")
+            try:
+                req_count = int(raw_cnt)
+            except (TypeError, ValueError) as exc:
+                ag.log_tool_call(
+                    tool="repo_replace", status="denied", path=str(resolved),
+                    sha256_before=actual_sha, reason="invalid_edit",
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                )
+                raise ValueError(f"[invalid_edit] Edit #{idx + 1} count must be an integer") from exc
             old_seg = str(item.get("old", "")).replace("\r\n", "\n")
             new_seg = str(item.get("new", "")).replace("\r\n", "\n")
-            req_count = int(item.get("count", 1))
             occurrences = working.count(old_seg) if old_seg else 0
             if (
                 occurrences == 0
@@ -127,7 +179,7 @@ def repo_replace(
             if not old_seg or occurrences == 0 or (req_count > 0 and occurrences < req_count):
                 ag.log_tool_call(
                     tool="repo_replace", status="denied", path=str(resolved),
-                    sha256_before=cur_meta["sha256"], reason="edit_target_not_found",
+                    sha256_before=actual_sha, reason="edit_target_not_found",
                     duration_ms=(time.perf_counter() - t0) * 1000,
                 )
                 raise ValueError(
@@ -187,6 +239,39 @@ def repo_patch(diff: str, repo: str = "smart-ai-router") -> dict[str, Any]:
         )
         raise ValueError(str(exc)) from exc
 
+    norm_diff = diff.replace("\r\n", "\n")
+    if not norm_diff.endswith("\n"):
+        norm_diff += "\n"
+    diff_bytes = norm_diff.encode("utf-8")
+    apply_cmd = [
+        "git", "-c", "core.autocrlf=false", "-C", str(repo_root),
+        "apply", "--ignore-space-change", "--recount", "--whitespace=nowarn",
+    ]
+    git_env = _clean_git_env()
+    try:
+        check_proc = subprocess.run(
+            [*apply_cmd, "--check", "-"],
+            input=diff_bytes,
+            capture_output=True,
+            timeout=20,
+            check=False,
+            env=git_env,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        ag.log_tool_call(
+            tool="repo_patch", status="timeout" if isinstance(exc, subprocess.TimeoutExpired) else "error",
+            repo=repo, reason="timeout_killed" if isinstance(exc, subprocess.TimeoutExpired) else "git_error",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[invalid_diff] git apply --check failed: {exc}") from exc
+    if check_proc.returncode != 0:
+        err = check_proc.stderr.decode("utf-8", errors="replace").strip()
+        ag.log_tool_call(
+            tool="repo_patch", status="denied", repo=repo, reason="invalid_diff",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[invalid_diff] git apply --check failed: {err}")
+
     orig_nl: dict[Path, str] = {}
     backup_paths: list[str] = []
     for target in targets:
@@ -198,38 +283,28 @@ def repo_patch(diff: str, repo: str = "smart-ai-router") -> dict[str, Any]:
         else:
             orig_nl[target] = "LF"
 
-    norm_diff = diff.replace("\r\n", "\n")
-    if not norm_diff.endswith("\n"):
-        norm_diff += "\n"
-    diff_bytes = norm_diff.encode("utf-8")
-    apply_cmd = [
-        "git", "-c", "core.autocrlf=false", "-C", str(repo_root),
-        "apply", "--ignore-space-change", "--recount", "--whitespace=nowarn",
-    ]
-    check_proc = subprocess.run(
-        [*apply_cmd, "--check", "-"],
-        input=diff_bytes,
-        capture_output=True,
-        timeout=20,
-        check=False,
-    )
-    if check_proc.returncode != 0:
-        err = check_proc.stderr.decode("utf-8", errors="replace").strip()
+    try:
+        apply_proc = subprocess.run(
+            [*apply_cmd, "-"],
+            input=diff_bytes,
+            capture_output=True,
+            timeout=20,
+            check=False,
+            env=git_env,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
         ag.log_tool_call(
-            tool="repo_patch", status="denied", repo=repo, reason="invalid_diff",
+            tool="repo_patch", status="timeout" if isinstance(exc, subprocess.TimeoutExpired) else "error",
+            repo=repo, reason="timeout_killed" if isinstance(exc, subprocess.TimeoutExpired) else "git_error",
             duration_ms=(time.perf_counter() - t0) * 1000,
         )
-        raise ValueError(f"[invalid_diff] git apply --check failed: {err}")
-
-    apply_proc = subprocess.run(
-        [*apply_cmd, "-"],
-        input=diff_bytes,
-        capture_output=True,
-        timeout=20,
-        check=False,
-    )
+        raise ValueError(f"[invalid_diff] git apply failed: {exc}") from exc
     if apply_proc.returncode != 0:
         err = apply_proc.stderr.decode("utf-8", errors="replace").strip()
+        ag.log_tool_call(
+            tool="repo_patch", status="error", repo=repo, reason="invalid_diff",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
         raise ValueError(f"[invalid_diff] git apply failed: {err}")
 
     files_out: list[dict[str, str | None]] = []
@@ -239,7 +314,7 @@ def repo_patch(diff: str, repo: str = "smart-ai-router") -> dict[str, Any]:
             lf_bytes = raw_after.replace(b"\r\n", b"\n")
             want_bytes = lf_bytes.replace(b"\n", b"\r\n") if orig_nl.get(target) == "CRLF" else lf_bytes
             if want_bytes != raw_after:
-                target.write_bytes(want_bytes)
+                _atomic_write_bytes(target, want_bytes)
             sha = sb.compute_file_meta(target)["sha256"]
         else:
             sha = None

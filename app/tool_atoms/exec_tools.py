@@ -12,7 +12,7 @@ import app.auth as _auth_mod
 import app.sandbox as _sb_mod
 from app.sandbox_atoms.ntfs_and_roots import SandboxError
 
-_SECRET_ENV_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
+_SECRET_ENV_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE", "AUTH")
 
 
 def _is_within_dir(child: Path, parent: Path) -> bool:
@@ -30,7 +30,12 @@ def _validate_test_targets(sb: Any, repo_root: Path, paths: list[str] | str) -> 
     if not tests_dir.is_dir():
         raise SandboxError("invalid_test_path", f"No tests/ directory in repo: {repo_root}")
 
-    raw_list = [paths] if isinstance(paths, str) else list(paths)
+    if isinstance(paths, str):
+        raw_list = [paths]
+    elif isinstance(paths, (list, tuple)):
+        raw_list = list(paths)
+    else:
+        raise SandboxError("invalid_test_path", "paths must be a string or list of strings")
     if not raw_list:
         raw_list = ["tests"]
 
@@ -79,7 +84,12 @@ def repo_test(
         for k, v in os.environ.items()
         if not any(marker in k.upper() for marker in _SECRET_ENV_MARKERS)
     }
-    clamped_timeout = max(1, min(int(timeout_s), 900))
+    if isinstance(timeout_s, bool):
+        raise ValueError("[invalid_argument] timeout_s must be an integer")
+    try:
+        clamped_timeout = max(1, min(int(timeout_s), 900))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("[invalid_argument] timeout_s must be an integer") from exc
     cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *safe_paths]
 
     proc = subprocess.Popen(
@@ -115,13 +125,24 @@ def repo_test(
         raise ValueError(
             f"[timeout_killed] pytest exceeded {clamped_timeout}s and process tree was killed"
         ) from exc
+    except BaseException:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
 
     output_str = stdout or ""
     budget = max(512, int(sb.settings.max_response_bytes) - 512)
     encoded = output_str.encode("utf-8")
     truncated = len(encoded) > budget
     if truncated:
-        output_str = encoded[:budget].decode("utf-8", errors="ignore")
+        marker = b"\n...[output truncated]...\n"
+        head_budget = max(64, (budget - len(marker)) // 4)
+        tail_budget = max(64, budget - len(marker) - head_budget)
+        head = encoded[:head_budget].decode("utf-8", errors="ignore")
+        tail = encoded[-tail_budget:].decode("utf-8", errors="ignore")
+        output_str = head + marker.decode("ascii") + tail
         encoded = output_str.encode("utf-8")
 
     duration_ms = int((time.perf_counter() - t0) * 1000)

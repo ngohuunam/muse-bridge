@@ -47,13 +47,7 @@ mcp = FastMCP(
 )
 
 
-@mcp.custom_route("/healthz", methods=["GET"])
-async def healthz(_request: Request) -> JSONResponse:
-    """Endpoint kiểm tra trạng thái sống nội bộ (không yêu cầu token)."""
-    return JSONResponse({"status": "ok", "version": VERSION, "tools": 18})
-
-
-for _fn, _ann in (
+_REGISTERED_TOOLS = (
     (repo_list, _READ_ANN),
     (repo_read, _READ_ANN),
     (repo_grep, _READ_ANN),
@@ -72,7 +66,16 @@ for _fn, _ann in (
     (repo_write_many, _WRITE_ANN),
     (repo_read_binary, _READ_ANN),
     (repo_write_binary, _WRITE_ANN),
-):
+)
+
+
+@mcp.custom_route("/healthz", methods=["GET"])
+async def healthz(_request: Request) -> JSONResponse:
+    """Endpoint kiểm tra trạng thái sống nội bộ (không yêu cầu token)."""
+    return JSONResponse({"status": "ok", "version": VERSION, "tools": len(_REGISTERED_TOOLS)})
+
+
+for _fn, _ann in _REGISTERED_TOOLS:
     mcp.tool(annotations=_ann)(_fn)
 
 

@@ -294,12 +294,12 @@
           </div>
           <div id="lockedBanner" class="row hidden" style="padding:10px 14px;border-radius:10px;background:var(--rose-soft);border:1px solid #fecdd3;margin-bottom:12px"></div>
           <div class="row" style="margin-bottom:12px">
-            <select id="fStatus" style="width:170px"><option value="">Mọi trạng thái</option><option>ok</option><option>denied</option><option>auth_failed</option><option>ip_locked</option><option>rate_limited</option></select>
+            <select id="fStatus" style="width:170px"><option value="">Mọi trạng thái</option><option>ok</option><option>denied</option><option>auth_failed</option><option>ip_locked</option><option>rate_limited</option><option>error</option><option>failed</option><option>timeout</option></select>
             <input id="fTool" style="width:170px" placeholder="Lọc tool...">
             <div class="grow"><input id="fSearch" placeholder="Tìm đường dẫn, IP, lý do..."></div>
             <button class="pri" onclick="loadLogs()">Lọc</button>
           </div>
-          <div class="tbl-wrap"><table><thead><tr><th>Thời gian</th><th>IP</th><th>Tool</th><th>Trạng thái</th><th>Mục tiêu</th><th>Ghi chú</th></tr></thead><tbody id="logTbl"></tbody></table></div>
+          <div class="tbl-wrap"><table><thead><tr><th>Thời gian</th><th>IP</th><th>User</th><th>Tool</th><th>Trạng thái</th><th>Mục tiêu</th><th>Ghi chú</th></tr></thead><tbody id="logTbl"></tbody></table></div>
         </div>
       </section>
 
@@ -397,16 +397,19 @@ function cleanTok(s) {
   if (/^bearer\s+/i.test(v)) v = v.replace(/^bearer\s+/i, '').trim().replace(/^["']+|["']+$/g, '').trim();
   return v;
 }
-function copyCurrentToken() {
+async function copyCurrentToken() {
   const tk = cleanTok(localStorage.getItem(LS) || $('tokInput').value);
   if (!tk) return toast('Chưa có token', true);
-  navigator.clipboard.writeText(tk);
-  toast(`Đã copy đủ ${tk.length} ký tự MUSE_BRIDGE_TOKEN!`);
+  try {
+    await navigator.clipboard.writeText(tk);
+    toast(`Đã copy đủ ${tk.length} ký tự MUSE_BRIDGE_TOKEN!`);
+  } catch { toast('Không thể copy tự động — hãy copy từ file .env.', true); }
 }
 function saveToken() {
   const tok = cleanTok($('tokInput').value);
   $('tokInput').value = tok;
   localStorage.setItem(LS, tok);
+  PROMPT_CACHE.clear();
   loadAll();
 }
 function switchTab(name) {
@@ -416,11 +419,16 @@ function switchTab(name) {
 async function api(path, opt = {}) {
   const tk = cleanTok(localStorage.getItem(LS) || '');
   const res = await fetch(path, { ...opt, headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tk, ...(opt.headers || {}) } });
-  const data = await res.json();
+  let data;
+  try { data = await res.json(); }
+  catch { data = { error: await res.text().catch(() => '') }; }
   if (!res.ok) throw new Error((res.status === 429 ? '[429] ' : '') + (data.error || data.detail || ('HTTP ' + res.status)));
   return data;
 }
-function copyById(id) { navigator.clipboard.writeText($(id).textContent); toast('Đã sao chép: ' + $(id).textContent); }
+async function copyById(id) {
+  try { await navigator.clipboard.writeText($(id).textContent); toast('Đã sao chép: ' + $(id).textContent); }
+  catch { toast('Không thể copy tự động', true); }
+}
 async function copyGuide() {
   try {
     await navigator.clipboard.writeText($('agentGuide').value);
@@ -438,11 +446,13 @@ async function copySkillMd() {
 }
 async function downloadKit(urlPath, filename) {
   try {
-    const tk = localStorage.getItem(LS) || '';
+    const tk = cleanTok(localStorage.getItem(LS) || '');
     const res = await fetch(urlPath, { headers: { 'Authorization': 'Bearer ' + tk } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const blob = new Blob([await res.text()], { type: 'text/plain;charset=utf-8' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = objUrl; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
     toast('Đã tải ' + filename);
   } catch (e) { toast(e.message, true); }
 }
@@ -518,6 +528,7 @@ async function saveProfile() {
         mode: $('pMode').value, description: $('pDesc').value.trim(), is_default: $('pDef').checked, enabled: true,
       }),
     });
+    PROMPT_CACHE.clear();
     toast('Đã lưu Profile đích'); $('pId').value = ''; $('pName').value = ''; $('pDesc').value = '';
     await loadState();
   } catch (e) { toast(e.message, true); }
@@ -528,7 +539,7 @@ async function togProf(i, kind) {
   if (kind === 'enabled') body.enabled = !p.enabled;
   if (kind === 'mode') body.mode = p.mode === 'rw' ? 'ro' : 'rw';
   if (kind === 'default') body.is_default = true;
-  try { await api('/ui/api/profiles/toggle', { method: 'POST', body: JSON.stringify(body) }); toast('Đã cập nhật @' + p.id); await loadState(); }
+  try { await api('/ui/api/profiles/toggle', { method: 'POST', body: JSON.stringify(body) }); PROMPT_CACHE.clear(); toast('Đã cập nhật @' + p.id); await loadState(); }
   catch (e) { toast(e.message, true); }
 }
 async function setProfMode(i, mode) {
@@ -536,12 +547,13 @@ async function setProfMode(i, mode) {
   if (mode === 'rwd' && !confirm(`Cấp quyền XOÁ cho @${p.id}?\n\nAgent sẽ được phép gọi repo_delete trên ${p.path}.\nFile bị xoá vẫn nằm trong logs/trash/ và có thể phục hồi.`)) return;
   try {
     await api('/ui/api/profiles/toggle', { method: 'POST', body: JSON.stringify({ id: p.id, mode }) });
+    PROMPT_CACHE.clear();
     toast('@' + p.id + ' → ' + mode.toUpperCase()); await loadState();
   } catch (e) { toast(e.message, true); }
 }
 async function delProf(i) {
   const p = PROFILES[i]; if (!p || !confirm(`Xoá đích @${p.id}?`)) return;
-  try { await api('/ui/api/profiles/delete', { method: 'POST', body: JSON.stringify({ id: p.id }) }); toast('Đã xoá @' + p.id); await loadState(); }
+  try { await api('/ui/api/profiles/delete', { method: 'POST', body: JSON.stringify({ id: p.id }) }); PROMPT_CACHE.clear(); toast('Đã xoá @' + p.id); await loadState(); }
   catch (e) { toast(e.message, true); }
 }
 
@@ -559,7 +571,7 @@ async function browsePath(pathStr) {
     BR_CUR = d.current || ''; BR_PARENT = d.parent || '';
     $('brCur').textContent = BR_CUR || 'Chọn ổ đĩa';
     $('brUpBtn').disabled = !BR_CUR;
-    $('dirList').innerHTML = (d.dirs || []).map(x => `<div class="dir-row" onclick="browsePath(${JSON.stringify(x.path).replace(/"/g, '&quot;')})"><span>📁 ${esc(x.name)}</span><span class="sub">Mở →</span></div>`).join('') || '<div class="dir-row sub">Thư mục trống</div>';
+    $('dirList').innerHTML = (d.dirs || []).map(x => `<div class="dir-row" data-path="${esc(x.path)}" onclick="browsePath(this.dataset.path)"><span>📁 ${esc(x.name)}</span><span class="sub">Mở →</span></div>`).join('') || '<div class="dir-row sub">Thư mục trống</div>';
   } catch (e) { toast(e.message, true); }
 }
 
@@ -610,6 +622,7 @@ async function loadState() {
 async function saveDomain(auto) {
   try {
     const res = await api('/ui/api/domain', { method: 'POST', body: JSON.stringify(auto ? { auto_detect: true } : { domain: $('domainInput').value }) });
+    PROMPT_CACHE.clear();
     toast('Đã áp dụng tên miền: ' + res.tailscale_domain); await loadState();
   } catch (e) { toast(e.message, true); }
 }
@@ -662,8 +675,16 @@ async function createUser() {
     toast('Đã tạo user — bấm 👁 hoặc 📋 ở dòng mới để lấy token');
   } catch (e) { toast(e.message, true); }
 }
-function revealUserTok(i) { $('ut' + i).textContent = USERS[i].token; toast('Token của ' + USERS[i].id); }
-function copyUserTok(i) { navigator.clipboard.writeText(USERS[i].token); toast('Đã copy token của ' + USERS[i].id); }
+function revealUserTok(i) {
+  const el = $('ut' + i), u = USERS[i]; if (!el || !u) return;
+  const shown = el.dataset.shown === '1';
+  el.textContent = shown ? maskTok(u.token) : u.token;
+  el.dataset.shown = shown ? '0' : '1';
+}
+async function copyUserTok(i) {
+  try { await navigator.clipboard.writeText(USERS[i].token); toast('Đã copy token của ' + USERS[i].id); }
+  catch { toast('Không thể copy token tự động', true); }
+}
 async function rotateUser(i) {
   if (!confirm(`Xoay token cho ${USERS[i].id}? Token cũ hết hiệu lực ngay.`)) return;
   try { await userAction({ action: 'rotate', id: USERS[i].id }); toast('Đã xoay token'); } catch (e) { toast(e.message, true); }
@@ -684,9 +705,9 @@ async function loadLogs() {
   $('lockBadge').textContent = `${locks.length} IP khoá`; $('lockBadge').className = locks.length ? 'badge bad' : 'badge ok';
   if (locks.length) {
     $('lockedBanner').classList.remove('hidden');
-    $('lockedBanner').innerHTML = '<strong>IP đang bị khoá:</strong> ' + locks.map(x => `<span class="badge bad">${esc(x.ip)} (${x.remaining_seconds}s)</span> <button class="sm" onclick="unlockIp('${esc(x.ip)}')">Mở</button>`).join(' ') + ' <button class="sm" onclick="unlockIp(\'*\')">Mở tất cả</button>';
+    $('lockedBanner').innerHTML = '<strong>IP đang bị khoá:</strong> ' + locks.map(x => `<span class="badge bad">${esc(x.ip)} (${x.remaining_seconds}s)</span> <button class="sm" data-ip="${esc(x.ip)}" onclick="unlockIp(this.dataset.ip)">Mở</button>`).join(' ') + ' <button class="sm" onclick="unlockIp(\'*\')">Mở tất cả</button>';
   } else $('lockedBanner').classList.add('hidden');
-  $('logTbl').innerHTML = (d.logs || []).map(l => `<tr><td>${esc(l.ts)}</td><td><code>${esc(l.ip)}</code></td><td><b>${esc(l.tool)}</b></td><td><span class="pill-tag ${l.status==='ok'?'t-ok':'t-bad'}">${esc(l.status)}</span></td><td><code>${esc(l.path||l.repo||'-')}</code></td><td class="sub">${esc(l.reason||((l.bytes||0)+' B'))}</td></tr>`).join('') || '<tr><td colspan="6" class="sub">Chưa có bản ghi nhật ký.</td></tr>';
+  $('logTbl').innerHTML = (d.logs || []).map(l => `<tr><td>${esc(l.ts)}</td><td><code>${esc(l.ip)}</code></td><td><span class="sub">${esc(l.user||'-')}</span></td><td><b>${esc(l.tool)}</b></td><td><span class="pill-tag ${l.status==='ok'?'t-ok':'t-bad'}">${esc(l.status)}</span></td><td><code>${esc(l.path||l.repo||'-')}</code></td><td class="sub">${esc(l.reason||((l.bytes||0)+' B'))}</td></tr>`).join('') || '<tr><td colspan="7" class="sub">Chưa có bản ghi nhật ký.</td></tr>';
 }
 async function unlockIp(ip) { try { await api('/ui/api/unlock-ip', { method: 'POST', body: JSON.stringify({ ip }) }); toast('Đã mở khoá ' + ip); await loadLogs(); } catch (e) { toast(e.message, true); } }
 async function loadBackups() {
@@ -732,8 +753,13 @@ async function loadAll() {
     toast(locked ? 'IP vừa bị tạm khoá 60s — dán đủ 64 ký tự hex hoặc chờ 60s.' : `Sai token${lenNote}`, true);
   }
 }
+let POLLING = false;
 loadAll();
-setInterval(() => { if ($('autoRef')?.checked && !$('appBody').classList.contains('hidden')) loadAll(); }, 5000);
+setInterval(async () => {
+  if (!$('autoRef')?.checked || document.hidden || $('appBody').classList.contains('hidden') || !STATE?.is_admin || POLLING) return;
+  POLLING = true;
+  try { await loadLogs(); } catch (_) {} finally { POLLING = false; }
+}, 5000);
 </script>
 </body>
 </html>

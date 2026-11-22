@@ -52,7 +52,7 @@ class BridgeAuthMiddleware:
         path = scope.get("path", "")
         send = _token_and_rate.wrap_cors_send(send, path)
         if scope.get("method") == "OPTIONS":
-            await _token_and_rate.send_cors_preflight(send)
+            await _token_and_rate.send_cors_preflight(send, path)
             return
         if path in _token_and_rate.PUBLIC_PATHS:
             await self.app(scope, receive, send)

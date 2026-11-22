@@ -58,7 +58,7 @@ def log_tool_call(
         "sha256_after": sha256_after,
         "status": status,
         "reason": reason,
-        "duration_ms": round(float(duration_ms), 2),
+        "duration_ms": max(0.0, round(float(duration_ms), 2)),
     }
     log_dir = Path(self.settings.logs_dir)
     log_dir.mkdir(parents=True, exist_ok=True)

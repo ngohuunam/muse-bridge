@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -41,9 +42,17 @@ def prune_backups(self: Any) -> int:
     limit = max(0, int(self.settings.max_backups))
     if len(files) <= limit:
         return 0
-    files.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
+    stamped: list[tuple[int, str, Path]] = []
+    for p in files:
+        try:
+            stamped.append((p.stat().st_mtime_ns, p.name, p))
+        except FileNotFoundError:
+            continue
+    if len(stamped) <= limit:
+        return 0
+    stamped.sort(key=lambda item: (item[0], item[1]))
     removed = 0
-    for old_file in files[: len(files) - limit]:
+    for _, _, old_file in stamped[: len(stamped) - limit]:
         old_file.unlink(missing_ok=True)
         removed += 1
     return removed
@@ -115,7 +124,14 @@ def atomic_write_text(
         ) as handle:
             tmp_name = handle.name
             handle.write(normalized.encode("utf-8"))
-        os.replace(tmp_name, path)
+        for attempt in range(3):
+            try:
+                os.replace(tmp_name, path)
+                break
+            except PermissionError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.025)
     except Exception:
         if tmp_name and os.path.exists(tmp_name):
             os.unlink(tmp_name)

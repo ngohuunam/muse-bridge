@@ -80,7 +80,7 @@ def test_facade_and_entrypoint_line_ceilings() -> None:
         assert lines <= max_lines, f"{rel} có {lines} dòng, vượt trần {max_lines}"
 
 
-def test_all_fifteen_atom_modules_exist_and_under_400_lines() -> None:
+def test_all_atom_modules_exist_and_under_400_lines() -> None:
     found: set[str] = set()
     for folder in ("app/sandbox_atoms", "app/auth_atoms", "app/tool_atoms", "app/admin_atoms"):
         for py in (REPO_ROOT / folder).glob("*.py"):

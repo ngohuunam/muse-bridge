@@ -7,7 +7,7 @@ description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán, h
 
 # `muse-bridge` — Agent Skill Chuẩn Hội Thoại Bắt Tay & Điều Khiển Code
 
-- **Phiên bản:** `0.6.1` (cập nhật `2026-11-21`)
+- **Phiên bản:** `0.6.2` (cập nhật `2026-11-22`)
   - Bản **tĩnh đầy đủ** (không kèm profiles live): [`AGENT-GUIDE.md`](AGENT-GUIDE.md) — bảng hợp đồng 18 tool + workflow chi tiết.
 - **Kho mã nguồn:** `d:\Code\muse-bridge`
 - **Public HTTPS (Tailscale Funnel):** `https://nhn-lenovo.tail2f8d1e.ts.net` (`/mcp`, `/ui`, `/ui/api/*`, bảo toàn `/` → `http://127.0.0.1:8788`)
@@ -19,10 +19,11 @@ description: "Universal Multi-Agent skill để bắt tay, tự chẩn đoán, h
 
 > **Thiết kế 1 file duy nhất:** File skill này phục vụ cả hai đối tượng trong **cùng một prompt** — agent mới kết nối lần đầu (đọc toàn bộ từ Mục 0 trở đi) và agent đã từng làm việc với bản cũ (chỉ cần đọc mục này để nắm phần thay đổi, phần thân skill phía dưới đã tích hợp sẵn mọi nội dung mới). **Không tồn tại file/prompt "cập nhật" riêng** — đừng đi tìm, đừng yêu cầu người dùng gửi thêm.
 
-**Bạn đang ở bản nào?** Gọi `GET /healthz` (không cần token): trường `tools` cho biết số tool của server đang chạy — `9` = v0.4.1 trở xuống, `10` = v0.4.2, `12` = v0.4.3, `18` = **v0.5.0+ (bản skill này: v0.6.1)**. Từ v0.6.0 server hỗ trợ **Multi-User & Guest**: token của bạn có thể là role `guest` — khi đó chỉ 5 tool ĐỌC chạy được, các tool ghi/xoá trả `[tool_denied_for_role]` và Admin API trả `403 admin_required` (bình thường, không phải lỗi). Nếu số tool của server nhỏ hơn của skill, báo người dùng restart bridge trên System Tray rồi mới dùng tool mới.
+**Bạn đang ở bản nào?** Gọi `GET /healthz` (không cần token): trường `tools` cho biết số tool của server đang chạy — `9` = v0.4.1 trở xuống, `10` = v0.4.2, `12` = v0.4.3, `18` = **v0.5.0+ (bản skill này: v0.6.2)**. Từ v0.6.0 server hỗ trợ **Multi-User & Guest**: token của bạn có thể là role `guest` — khi đó chỉ 5 tool ĐỌC chạy được, các tool ghi/xoá trả `[tool_denied_for_role]` và Admin API trả `403 admin_required` (bình thường, không phải lỗi). Nếu số tool của server nhỏ hơn của skill, báo người dùng restart bridge trên System Tray rồi mới dùng tool mới.
 
 | Phiên bản | Thay đổi agent cần biết |
 |---|---|
+| **v0.6.2** (2026-11-22) | **Không thêm tool** (vẫn 18): **Audit & Hardening 2 Vòng** (40 bugs + 40 cải tiến) — Chrome Extension & Userscript hỗ trợ đủ **18 tools** (+ alias & `start_line`/`end_line` cho `repo_read`, bọc chuỗi `path` cho `repo_read_many`), REST trả thêm `error_code` có cấu trúc, HTTP `429` gắn header `Retry-After`, Kill Switch tắt cả `/mcp` & `/ui`. `/healthz` báo `version 0.6.2`, `tools 18`. |
 | **v0.6.1** (2026-11-21) | **Không thêm tool** (vẫn 18): thêm endpoint `GET /ui/api/prompt?mode=` — prompt copy/paste trên `/ui` được dựng tự động từ chính file skill này (một nguồn, không hardcode JS); server hỗ trợ Muse custom connector gọi REST khi không có native MCP. `/healthz` báo `version 0.6.1`. |
 | **v0.4.2** (2026-11-19) | Thêm tool thứ 10 `repo_delete` (xoá mềm vào `logs/trash/`, xem Bước 3b) + **mô hình quyền 3 cấp `ro`/`rw`/`rwd`**: xoá cần profile `rwd`, ở `rw` sẽ nhận `[delete_not_allowed]`. `/healthz` báo 10 tools. |
 | **v0.4.3** (2026-11-20) | Thêm `repo_commit` + `repo_push` (Bước 3c) — agent **tự commit/push được**, không cần nhờ người dùng gõ git nữa. Profile `rw` là đủ. Lưu ý repo `muse-bridge` có pre-commit guard: commit tự chạy kiểm tra kiến trúc + full pytest, và badge Tests trong README phải khớp số test thật thì commit mới qua. |
@@ -239,13 +240,14 @@ curl -s "https://nhn-lenovo.tail2f8d1e.ts.net/ui/api/openapi.json" | head -c 400
 
 - **Điều kiện dừng:** Dừng ngay và báo cho người dùng nếu gặp `[profile_paused]`, `[ip_locked]`, `[denied_path]` (trừ khi đang chủ động chạy bài test sandbox Kịch bản 2, bước 6; bài test đó không thuộc luồng tạo User/Profile) hoặc `pytest` fail mà không thể sửa trong `write_roots`. Tuyệt đối không vòng qua `.git/hooks`, NTFS ADS `::$DATA`, hay cài gói mới ngoài phạm vi yêu cầu.
 - **Đã verify / Chưa verify (tính tới `2026-11-20 10:20`):** Đã nghiệm thu **12/12 tools tới v0.4.3** trên production (`repo_delete` ở `v0.4.2`: xoá thật → `logs/trash/`, guard `sha256_mismatch`/`delete_root_forbidden`/`recursive_required`/`delete_not_allowed`/`denied_path` đều chạy đúng; `repo_commit`/`repo_push` ở `v0.4.3`: commit thật `354dae8` + push lên GitHub thành công), **6 tools của v0.5.0** (`repo_move`, `repo_restore`, `repo_read_many`, `repo_write_many`, `repo_read_binary`, `repo_write_binary`) pass test tự động (bộ 39/39 tại thời điểm v0.5.0, gồm roundtrip binary 76.800 bytes + vòng tròn move → delete → restore), nghiệm thu live **ChatGPT Web (`chatgpt.com`)**, **`gemini.google.com` Auto-Run** (**9 lệnh liên tiếp trong 61 giây**: `repo_list` `0.17–144.24 ms`, `repo_read` `2.92–10.05 ms`) và **`claude.com` Auto-Run (`v0.4.6`)** (`repo_list @profiles` `0.22 ms`, `repo_search`/`query` → `repo_grep` `146.28 ms`).
-- **v0.6.0 (Multi-User & Guest):** pass **62/62 pytest** (22 test `test_user_atoms.py` phủ identity/role gate/allowlist/expiry/CRUD + E2E middleware; hồi quy `repo_read_many` không đọc chéo profile), `ATOMIC_ARCHITECTURE_GUARD_OK`. **Đã verify live** `127.0.0.1:8931` (2026-11-20 10:53): tạo guest thật qua REST → `403 admin_required`, `400 [tool_denied_for_role]`, `400 [profile_not_allowed]`, state role-aware, audit cột `user`; đã **rebuild tray** (`BuildInfo=0.6.0`) và `/healthz` trả `version 0.6.0, tools 18`. **Chưa verify:** đăng nhập `/ui` bằng token guest trên trình duyệt (UI degradation render) và connector MCP `/mcp` thật từ máy ngoài. Các trang phụ (`aistudio.google.com`, `chat.deepseek.com`, `grok.com`) vẫn chưa bấm thử trực tiếp.
+- **Audit & Hardening 2 Vòng (`2026-11-22`, [`AUDIT-REPORT-2026-11-22.md`](AUDIT-REPORT-2026-11-22.md)):** full suite **`89/89 PASSED`** (`32.15s`, 0 skipped/errors — 73 baseline + 11 test Vòng 1 + 5 test Vòng 2), `csc.exe` biên dịch `MuseBridgeTray.exe` exit 0, `node --check` 4/4 JS client exit 0, `check_atomic_arch.py --strict-code` PASS. **Chưa verify live sau đợt vá 2026-11-22:** chạy Chrome Extension/Userscript 18 tools trực tiếp trên tab chat, mở GUI `MuseBridgeTray.exe` mới, và gọi Funnel từ VM ngoài.
+- **v0.6.0 (Multi-User & Guest):** pass **62/62 pytest** (mốc lịch sử `2026-11-20`, gồm live REST smoke `127.0.0.1:8931`). Chưa verify đăng nhập `/ui` bằng token guest trên trình duyệt và các trang phụ (`aistudio.google.com`, `chat.deepseek.com`, `grok.com`).
 
 ---
 
 ## 6. System Tray & Version (Windows)
 
-- **File nguồn:** `src_tray/Program.cs` (C# WinForms, ~513 dòng) + `src_tray/Version.g.cs` (**auto-generated**, không sửa tay).
+- **File nguồn:** `src_tray/Program.cs` (C# WinForms, `601` dòng — có `Mutex` đơn thực thể `Local\MuseBridgeTray_SingleInstance`, đọc `port` động từ `config.json`, kẹp tooltip `≤ 63` ký tự, Kill Switch tắt cả `/mcp` & `/ui`) + `src_tray/Version.g.cs` (**auto-generated**, không sửa tay).
 - **Nguồn version duy nhất:** `VERSION` trong `app/config.py`. `build_tray.cmd` đọc giá trị đó và sinh `Version.g.cs` với `public const string Version = "<x.y.z>";`.
 - **Tooltip:** `DisplayName = "Muse Bridge v" + BuildInfo.Version` → có số ngay từ lần chạy đầu, không phụ thuộc server. Sau đó `RefreshServerVersion()` gọi `GET /healthz` mỗi 60s và mỗi lần mở menu chuột phải để tooltip khớp server đang chạy.
 - **Build:** chạy `build_tray.cmd` ở thư mục gốc repo. Script tự `taskkill /F /IM MuseBridgeTray.exe`, đổi exe cũ thành `MuseBridgeTray.exe.old`, biên dịch bằng `csc.exe` có sẵn trong Windows, ghi `logs/build_tray.log`, in `version x.y.z` khi xong và `pause` ở cả hai nhánh.

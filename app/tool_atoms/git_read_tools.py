@@ -1,6 +1,8 @@
 """Tool atoms đọc trạng thái Git an toàn: repo_status và repo_diff."""
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -9,6 +11,43 @@ from typing import Any
 import app.auth as _auth_mod
 import app.sandbox as _sb_mod
 from app.sandbox_atoms.ntfs_and_roots import SandboxError
+
+_SECRET_ENV_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE", "AUTH")
+_DIFF_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
+
+
+def _clean_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not any(m in k.upper() for m in _SECRET_ENV_MARKERS)}
+
+
+def _run_git_read(
+    ag: Any, tool: str, repo: str, repo_root: Path, args: list[str], timeout: int, t0: float
+) -> subprocess.CompletedProcess[str]:
+    cmd = ["git", "-c", "core.quotepath=false", "-C", str(repo_root), *args]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, check=False, env=_clean_git_env(),
+        )
+    except subprocess.TimeoutExpired as exc:
+        ag.log_tool_call(
+            tool=tool, status="timeout", repo=repo, path=str(repo_root),
+            reason="timeout_killed", duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[timeout_killed] git {args[0]} exceeded {timeout}s") from exc
+    except OSError as exc:
+        ag.log_tool_call(
+            tool=tool, status="error", repo=repo, path=str(repo_root),
+            reason="git_error", duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[git_error] {exc}") from exc
+    if proc.returncode != 0:
+        ag.log_tool_call(
+            tool=tool, status="error", repo=repo, path=str(repo_root),
+            reason="git_error", duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[git_error] {proc.stderr.strip() or f'git {args[0]} failed'}")
+    return proc
 
 
 def _is_rel_sensitive(sb: Any, repo_root: Path, rel_path: str) -> bool:
@@ -40,12 +79,7 @@ def repo_status(repo: str = "smart-ai-router") -> dict[str, Any]:
         raise ValueError(str(exc)) from exc
 
     specs = sb.build_git_exclude_pathspecs()
-    cmd = ["git", "-C", str(repo_root), "status", "--short", "--branch", "--", ".", *specs]
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, check=False
-    )
-    if proc.returncode != 0:
-        raise ValueError(f"[git_error] {proc.stderr.strip() or 'git status failed'}")
+    proc = _run_git_read(ag, "repo_status", repo, repo_root, ["status", "--short", "--branch", "--", ".", *specs], 15, t0)
 
     branch = ""
     entries: list[dict[str, str]] = []
@@ -72,7 +106,7 @@ def repo_status(repo: str = "smart-ai-router") -> dict[str, Any]:
     return {
         "repo": repo,
         "repo_root": str(repo_root).replace("\\", "/"),
-        "default_profile": sb.settings.default_profile,
+        "default_profile": sb.visible_default_profile(),
         "profiles": sb.list_profiles(),
         "branch": branch,
         "entries": entries,
@@ -97,7 +131,8 @@ def repo_diff(
         if path:
             raw = path if Path(path).is_absolute() else str(repo_root / path)
             resolved_target = sb.resolve_safe_path(raw, mode="read", must_exist=False)
-            target_arg = resolved_target.relative_to(repo_root).as_posix()
+            Path(os.path.normcase(str(resolved_target))).relative_to(Path(os.path.normcase(str(repo_root))))
+            target_arg = os.path.relpath(str(resolved_target), str(repo_root)).replace("\\", "/")
     except (SandboxError, ValueError) as exc:
         reason = exc.code if isinstance(exc, SandboxError) else "outside_allowed_roots"
         ag.log_tool_call(
@@ -107,24 +142,17 @@ def repo_diff(
         raise ValueError(str(exc)) from exc
 
     specs = sb.build_git_exclude_pathspecs()
-    cmd = ["git", "-C", str(repo_root), "diff"]
+    args = ["diff"]
     if staged:
-        cmd.append("--cached")
-    cmd.extend(["--", target_arg, *specs])
-
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False
-    )
-    if proc.returncode != 0:
-        raise ValueError(f"[git_error] {proc.stderr.strip() or 'git diff failed'}")
+        args.append("--cached")
+    args.extend(["--", target_arg, *specs])
+    proc = _run_git_read(ag, "repo_diff", repo, repo_root, args, 20, t0)
 
     raw_diff = proc.stdout
-    chunks = raw_diff.split("diff --git ")
     safe_blocks: list[str] = []
-    for idx, chunk in enumerate(chunks):
-        if idx == 0 and not chunk.strip():
+    for block in _DIFF_SPLIT_RE.split(raw_diff):
+        if not block.strip():
             continue
-        block = f"diff --git {chunk}" if idx > 0 else chunk
         block_paths = sb.extract_diff_paths(block)
         if any(_is_rel_sensitive(sb, repo_root, p) for p in block_paths):
             continue

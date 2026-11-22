@@ -1,8 +1,13 @@
 """Atom quản lý cấu hình Sandbox, Audit Log, IP Lockouts và Backup/Restore."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import tempfile
+import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -13,11 +18,30 @@ import app.sandbox as _sb_mod
 from app.config import BASE_DIR, BridgeSettings
 
 DEFAULT_CONFIG_PATH = BASE_DIR / "config.json"
+_CONFIG_SAVE_LOCK = threading.Lock()
+
+
+def _is_rel_ci(child: Path, parent: Path) -> bool:
+    try:
+        Path(os.path.normcase(str(child))).relative_to(Path(os.path.normcase(str(parent))))
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_backup_filename(name: str) -> str:
+    if (
+        not name or Path(name).name != name
+        or any(ch in name for ch in ("/", "\\", ":", "\x00"))
+        or name in (".", "..")
+    ):
+        raise ValueError("Invalid backup filename")
+    return name
 
 
 def save_settings_to_disk(cfg: BridgeSettings, config_path: Path | None = None) -> Path:
-    """Lưu cấu hình BridgeSettings hiện hành ra config.json (không ghi token)."""
-    target = config_path or Path(DEFAULT_CONFIG_PATH)
+    """Lưu cấu hình BridgeSettings hiện hành ra config.json (atomic, không ghi token admin)."""
+    target = Path(config_path or DEFAULT_CONFIG_PATH)
     data = {
         "host": cfg.host,
         "port": int(cfg.port),
@@ -38,14 +62,29 @@ def save_settings_to_disk(cfg: BridgeSettings, config_path: Path | None = None) 
         "grep_timeout_seconds": int(cfg.grep_timeout_seconds),
         "default_test_timeout_seconds": int(cfg.default_test_timeout_seconds),
     }
-    target.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    with _CONFIG_SAVE_LOCK:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_name: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=str(target.parent),
+                prefix=f".{target.name}.", suffix=".tmp", delete=False, newline="\n",
+            ) as fh:
+                tmp_name = fh.name
+                fh.write(payload)
+            os.replace(tmp_name, target)
+        except Exception:
+            if tmp_name and os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
     return target
 
 
 def list_discovered_repos(cfg: BridgeSettings) -> list[dict[str, Any]]:
     """Quét thư mục con cấp 1 trong read_roots kèm trạng thái write/denied."""
-    write_set = {str(Path(p).resolve(strict=False)).lower() for p in cfg.write_roots}
-    denied_set = {str(Path(p).resolve(strict=False)).lower() for p in cfg.denied_repos}
+    write_paths = [Path(p).resolve(strict=False) for p in cfg.write_roots]
+    denied_paths = [Path(p).resolve(strict=False) for p in cfg.denied_repos]
     repos: list[dict[str, Any]] = []
     seen: set[str] = set()
 
@@ -61,15 +100,15 @@ def list_discovered_repos(cfg: BridgeSettings) -> list[dict[str, Any]]:
             if not child.is_dir() or child.name.startswith("."):
                 continue
             resolved = child.resolve(strict=False)
-            key = str(resolved).lower()
+            key = os.path.normcase(str(resolved))
             if key in seen:
                 continue
             seen.add(key)
             repos.append({
                 "name": child.name,
                 "path": str(resolved).replace("\\", "/"),
-                "in_write": key in write_set,
-                "in_denied": key in denied_set,
+                "in_write": any(_is_rel_ci(resolved, wp) for wp in write_paths),
+                "in_denied": any(_is_rel_ci(resolved, dp) for dp in denied_paths),
             })
     return repos
 
@@ -77,7 +116,13 @@ def list_discovered_repos(cfg: BridgeSettings) -> list[dict[str, Any]]:
 def _clean_path_list(items: Any) -> list[str]:
     if not isinstance(items, list):
         raise ValueError("Path list must be a JSON array")
-    return [str(x).strip().replace("\\", "/") for x in items if str(x).strip()]
+    cleaned: list[str] = []
+    for x in items:
+        s = str(x).strip().replace("\\", "/")
+        if s:
+            _sb_mod.sandbox.validate_raw_path(s)
+            cleaned.append(s)
+    return cleaned
 
 
 def update_sandbox_config(payload: dict[str, Any]) -> dict[str, Any]:
@@ -135,30 +180,35 @@ def query_audit_logs(
     q = search.strip().lower()
     st_f = status_filter.strip().lower()
     tl_f = tool_filter.strip().lower()
+    try:
+        clamped_limit = max(1, min(int(limit), 500))
+    except (TypeError, ValueError):
+        clamped_limit = 100
+    buf: deque[dict[str, Any]] = deque(maxlen=clamped_limit)
 
     if log_path.is_file():
-        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        for raw in reversed(lines):
-            if not raw.strip():
-                continue
-            try:
-                rec = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            stats["total"] += 1
-            st_val = str(rec.get("status", "")).lower()
-            if st_val in stats:
-                stats[st_val] += 1
-            else:
-                stats["other"] += 1
-            if st_f and st_val != st_f:
-                continue
-            if tl_f and str(rec.get("tool", "")).lower() != tl_f:
-                continue
-            if q and q not in raw.lower():
-                continue
-            if len(matched) < max(1, min(int(limit), 500)):
-                matched.append(rec)
+        with log_path.open("r", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                if not raw.strip():
+                    continue
+                try:
+                    rec = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                stats["total"] += 1
+                st_val = str(rec.get("status", "")).lower()
+                if st_val in stats:
+                    stats[st_val] += 1
+                else:
+                    stats["other"] += 1
+                if st_f and st_val != st_f:
+                    continue
+                if tl_f and str(rec.get("tool", "")).lower() != tl_f:
+                    continue
+                if q and q not in raw.lower():
+                    continue
+                buf.append(rec)
+    matched = list(reversed(buf))
 
     now = time.time()
     locked_ips: list[dict[str, Any]] = []
@@ -198,56 +248,87 @@ def list_and_preview_backups(preview_name: str | None = None) -> dict[str, Any]:
     backup_dir = Path(_sb_mod.sandbox.settings.logs_dir) / "backups"
     backups: list[dict[str, Any]] = []
     if backup_dir.is_dir():
-        files = sorted(
-            (p for p in backup_dir.iterdir() if p.is_file()),
-            key=lambda p: (p.stat().st_mtime_ns, p.name),
-            reverse=True,
-        )
-        for f in files[:200]:
-            st = f.stat()
+        stamped: list[tuple[int, str, Path, os.stat_result]] = []
+        for p in backup_dir.iterdir():
+            if not p.is_file():
+                continue
+            try:
+                st = p.stat()
+                stamped.append((st.st_mtime_ns, p.name, p, st))
+            except FileNotFoundError:
+                continue
+        stamped.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        for _, name, _, st in stamped[:200]:
             backups.append({
-                "name": f.name,
+                "name": name,
                 "size_bytes": st.st_size,
                 "modified_utc": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             })
 
     preview: dict[str, Any] | None = None
     if preview_name:
-        if Path(preview_name).name != preview_name or "/" in preview_name or "\\" in preview_name:
-            raise ValueError("Invalid backup filename")
+        _validate_backup_filename(preview_name)
         target = backup_dir / preview_name
         if not target.is_file():
             raise ValueError(f"Backup not found: {preview_name}")
         raw = target.read_bytes()
+        is_bin = b"\x00" in raw[:8192]
         preview = {
             "name": preview_name,
             "size_bytes": len(raw),
-            "content": raw[:65536].decode("utf-8", errors="replace"),
-            "truncated": len(raw) > 65536,
+            "is_binary": is_bin,
+            "content": (
+                f"[binary_preview_disabled] Binary file ({len(raw)} bytes) cannot be previewed as UTF-8 text."
+                if is_bin
+                else raw[:65536].decode("utf-8", errors="replace")
+            ),
+            "truncated": False if is_bin else len(raw) > 65536,
         }
     return {"backups": backups, "preview": preview}
 
 
 def restore_backup_file(backup_name: str, target_path: str) -> dict[str, Any]:
-    """Khôi phục nguyên tử một bản snapshot từ logs/backups/ vào target_path hợp lệ."""
+    """Khôi phục nguyên tử (lossless bytes) một bản snapshot từ logs/backups/ vào target_path hợp lệ."""
     sb = _sb_mod.sandbox
-    if Path(backup_name).name != backup_name or "/" in backup_name or "\\" in backup_name:
-        raise ValueError("Invalid backup filename")
+    _validate_backup_filename(backup_name)
     backup_file = Path(sb.settings.logs_dir) / "backups" / backup_name
     if not backup_file.is_file():
         raise ValueError(f"Backup file not found: {backup_name}")
 
     safe_target = sb.resolve_safe_path(target_path, mode="write", must_exist=False)
-    expected_sha = sb.compute_file_meta(safe_target)["sha256"] if safe_target.is_file() else None
-    content = backup_file.read_bytes().decode("utf-8", errors="replace")
-    res = sb.atomic_write_text(safe_target, content, expected_sha256=expected_sha, create_backup=True)
+    if safe_target.exists() and not safe_target.is_file():
+        raise ValueError(f"Target exists and is not a regular file: {safe_target}")
+
+    sha_before: str | None = None
+    backup_path: Path | None = None
+    if safe_target.is_file():
+        sha_before = sb.compute_file_meta(safe_target)["sha256"]
+        backup_path = sb.create_backup_snapshot(safe_target)
+
+    raw = backup_file.read_bytes()
+    safe_target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=str(safe_target.parent),
+            prefix=f".{safe_target.name}.", suffix=".tmp", delete=False,
+        ) as fh:
+            tmp_name = fh.name
+            fh.write(raw)
+        os.replace(tmp_name, safe_target)
+    except Exception:
+        if tmp_name and os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+    new_sha = hashlib.sha256(raw).hexdigest()
     _auth_mod.auth_guard.log_tool_call(
         tool="admin_restore", status="ok", path=str(safe_target),
-        size_bytes=res["size_bytes"], sha256_before=res["sha256_before"], sha256_after=res["new_sha256"],
+        size_bytes=len(raw), sha256_before=sha_before, sha256_after=new_sha,
     )
     return {
         "restored_from": backup_name,
         "path": str(safe_target).replace("\\", "/"),
-        "new_sha256": res["new_sha256"],
-        "backup_path": res["backup_path"],
+        "new_sha256": new_sha,
+        "backup_path": str(backup_path) if backup_path else None,
     }

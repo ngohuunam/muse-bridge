@@ -25,24 +25,51 @@ def _is_within(child: Path, parent: Path) -> bool:
 
 
 def _assert_not_root(sb: Any, resolved: Path) -> None:
-    """Chặn di chuyển chính write_root hoặc thư mục gốc của một profile."""
+    """Chặn di chuyển chính root/profile hoặc thư mục cha chứa bất kỳ root/profile nào."""
     guarded: list[Path] = []
-    for root in list(sb.settings.write_roots):
+    for root in [*sb.settings.write_roots, *sb.settings.read_roots, *sb.settings.denied_repos]:
         try:
             guarded.append(Path(root).resolve(strict=False))
-        except OSError:
+        except (OSError, ValueError):
             continue
     for prof in list(getattr(sb.settings, "profiles", []) or []):
+        raw_p = str(prof.get("path") or "").strip()
+        if not raw_p:
+            continue
         try:
-            guarded.append(Path(str(prof.get("path", ""))).resolve(strict=False))
-        except OSError:
+            guarded.append(Path(raw_p).resolve(strict=False))
+        except (OSError, ValueError):
             continue
     for root in guarded:
-        if _is_same_path(resolved, root):
+        if _is_same_path(resolved, root) or _is_within(root, resolved):
             raise SandboxError(
                 "move_root_forbidden",
-                f"Refusing to move a configured root/profile directory: {resolved}",
+                f"Refusing to move a configured root/profile directory or its parent: {resolved}",
             )
+
+
+def _assert_dir_safe_to_move(sb: Any, src: Path) -> None:
+    """Chặn di chuyển thư mục có chứa .git, symlink trỏ ngoài hoặc tệp nhạy cảm."""
+    if not src.is_dir():
+        return
+    for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+        cur_dir = Path(dirpath)
+        for dname in dirnames:
+            sub = cur_dir / dname
+            if dname.lower() == ".git":
+                raise SandboxError("git_write_forbidden", f"Directory contains .git metadata: {sub}")
+            if sub.is_symlink():
+                sb.resolve_safe_path(str(sub), mode="write", must_exist=True)
+            if sb.is_denied_path(sub) or sb.is_denied_repo(sub):
+                raise SandboxError("denied_path", f"Directory contains protected path: {sub.name}")
+            sb.resolve_safe_path(str(sub), mode="write", must_exist=False)
+        for fname in filenames:
+            fp = cur_dir / fname
+            if fp.is_symlink():
+                sb.resolve_safe_path(str(fp), mode="write", must_exist=True)
+            if sb.is_denied_path(fp):
+                raise SandboxError("denied_path", f"Directory contains protected file: {fname}")
+            sb.resolve_safe_path(str(fp), mode="write", must_exist=False)
 
 
 def repo_move(
@@ -63,6 +90,8 @@ def repo_move(
             raise SandboxError("invalid_move", "Source and destination are the same path")
         if src.is_dir() and _is_within(dst, src):
             raise SandboxError("invalid_move", "Cannot move a directory into itself")
+        if src.is_dir():
+            _assert_dir_safe_to_move(sb, src)
         if dst.exists():
             raise SandboxError("target_exists", f"Destination already exists: {dst}")
     except SandboxError as exc:
@@ -125,16 +154,19 @@ def repo_restore(
     if trash_name is None:
         entries: list[dict[str, Any]] = []
         if trash_dir.is_dir():
-            items = sorted(
-                trash_dir.iterdir(),
-                key=lambda p: (p.stat().st_mtime_ns, p.name),
-                reverse=True,
-            )
-            for item in items[:100]:
+            stamped: list[tuple[int, str, Path, os.stat_result]] = []
+            for p in trash_dir.iterdir():
+                try:
+                    st = p.lstat()
+                    stamped.append((st.st_mtime_ns, p.name, p, st))
+                except FileNotFoundError:
+                    continue
+            stamped.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            for _, name, item, st in stamped[:100]:
                 entries.append({
-                    "trash_name": item.name,
+                    "trash_name": name,
                     "kind": "dir" if item.is_dir() else "file",
-                    "size_bytes": item.stat().st_size if item.is_file() else None,
+                    "size_bytes": st.st_size if item.is_file() else None,
                     "trashed_to": str(item).replace("\\", "/"),
                 })
         ag.log_tool_call(
@@ -143,13 +175,41 @@ def repo_restore(
         )
         return {"entries": entries, "count": len(entries), "trash_dir": str(trash_dir).replace("\\", "/")}
 
-    clean = trash_name.strip()
-    if not clean or "/" in clean or "\\" in clean or clean in (".", ".."):
+    clean = str(trash_name).strip()
+    if (
+        not clean or clean in (".", "..")
+        or any(ch in clean for ch in ("/", "\\", ":", "\x00"))
+        or str(trash_name).endswith((".", " "))
+    ):
+        ag.log_tool_call(
+            tool="repo_restore", status="denied", path=str(trash_name), reason="invalid_trash_name",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
         raise ValueError(f"[invalid_trash_name] trash_name must be a plain file name from the trash listing: {trash_name!r}")
     entry = trash_dir / clean
+    if entry.is_symlink():
+        ag.log_tool_call(
+            tool="repo_restore", status="denied", path=clean, reason="symlink_escape",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[symlink_escape] Refusing to restore symlink trash entry: {clean!r}")
     if not entry.exists():
+        ag.log_tool_call(
+            tool="repo_restore", status="denied", path=clean, reason="trash_not_found",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
         raise ValueError(f"[trash_not_found] No trash entry named {clean!r}")
+    if not _is_within(entry.resolve(strict=False), trash_dir.resolve(strict=False)):
+        ag.log_tool_call(
+            tool="repo_restore", status="denied", path=clean, reason="symlink_escape",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise ValueError(f"[symlink_escape] Trash entry escapes trash directory: {clean!r}")
     if not dest_path:
+        ag.log_tool_call(
+            tool="repo_restore", status="denied", path=clean, reason="dest_required",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
         raise ValueError("[dest_required] Pass dest_path (inside a write root) to restore the trash entry to")
 
     try:

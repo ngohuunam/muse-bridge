@@ -17,7 +17,7 @@ import app.auth as _auth_mod
 import app.sandbox as _sb_mod
 from app.sandbox_atoms.ntfs_and_roots import SandboxError
 
-_SECRET_ENV_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
+_SECRET_ENV_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE", "AUTH")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
 
@@ -36,7 +36,7 @@ def _run_git(repo_root: Path, args: list[str], timeout: int = 60, for_push: bool
     """Chạy một lệnh git (không qua shell) và chuẩn hoá lỗi thành [git_error]/[timeout_killed]."""
     try:
         proc = subprocess.run(
-            ["git", "-C", str(repo_root), *args],
+            ["git", "-c", "core.quotepath=false", "-C", str(repo_root), *args],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, check=False, env=_clean_env(for_push=for_push),
         )
@@ -121,31 +121,50 @@ def repo_commit(
 
     specs = sb.build_git_exclude_pathspecs()
     specs += [f":(exclude){p}" for p in safe_excl]
-    if safe_paths:
-        _run_git(repo_root, ["add", "--", *safe_paths])
-    else:
-        _run_git(repo_root, ["add", "-A", "--", ".", *specs])
+    try:
+        if safe_paths:
+            _run_git(repo_root, ["add", "--", *safe_paths, *specs])
+        else:
+            _run_git(repo_root, ["add", "-A", "--", ".", *specs])
 
-    staged_proc = _run_git(repo_root, ["diff", "--cached", "--name-only"])
-    staged = [ln.strip().replace("\\", "/") for ln in staged_proc.stdout.splitlines() if ln.strip()]
-    if not staged:
-        ag.log_tool_call(
-            tool="repo_commit", status="failed", repo=repo, path=str(repo_root),
-            reason="nothing_to_commit", duration_ms=(time.perf_counter() - t0) * 1000,
-        )
-        raise ValueError("[nothing_to_commit] No staged changes to commit")
-    sensitive = [p for p in staged if _is_staged_sensitive(sb, repo_root, p)]
-    if sensitive:
-        _run_git(repo_root, ["reset", "--quiet", "HEAD", "--", *sensitive])
-        ag.log_tool_call(
-            tool="repo_commit", status="denied", repo=repo, path=str(repo_root),
-            reason="denied_path", duration_ms=(time.perf_counter() - t0) * 1000,
-        )
-        raise ValueError(f"[denied_path] Refusing to commit sensitive paths: {sensitive}")
+        staged_proc = _run_git(repo_root, ["diff", "--cached", "--name-only"])
+        staged = [ln.strip().replace("\\", "/") for ln in staged_proc.stdout.splitlines() if ln.strip()]
+        if not staged:
+            ag.log_tool_call(
+                tool="repo_commit", status="failed", repo=repo, path=str(repo_root),
+                reason="nothing_to_commit", duration_ms=(time.perf_counter() - t0) * 1000,
+            )
+            raise ValueError("[nothing_to_commit] No staged changes to commit")
+        sensitive = [p for p in staged if _is_staged_sensitive(sb, repo_root, p)]
+        if sensitive:
+            has_head = subprocess.run(
+                ["git", "-C", str(repo_root), "rev-parse", "--verify", "HEAD"],
+                capture_output=True, text=True, check=False,
+            ).returncode == 0
+            if has_head:
+                _run_git(repo_root, ["reset", "--quiet", "HEAD", "--", *sensitive])
+            else:
+                _run_git(repo_root, ["rm", "--cached", "--quiet", "--", *sensitive])
+            ag.log_tool_call(
+                tool="repo_commit", status="denied", repo=repo, path=str(repo_root),
+                reason="denied_path", duration_ms=(time.perf_counter() - t0) * 1000,
+            )
+            raise ValueError(f"[denied_path] Refusing to commit sensitive paths: {sensitive}")
 
-    _run_git(repo_root, ["commit", "-m", clean_message])
-    head = _run_git(repo_root, ["rev-parse", "HEAD"]).stdout.strip()
-    short = _run_git(repo_root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
+        _run_git(repo_root, ["commit", "-m", clean_message])
+        head = _run_git(repo_root, ["rev-parse", "HEAD"]).stdout.strip()
+        short = _run_git(repo_root, ["rev-parse", "--short", "HEAD"]).stdout.strip()
+    except ValueError as exc:
+        msg = str(exc)
+        if not ("[nothing_to_commit]" in msg or "[denied_path]" in msg):
+            is_to = "[timeout_killed]" in msg
+            ag.log_tool_call(
+                tool="repo_commit", status="timeout" if is_to else "error",
+                repo=repo, path=str(repo_root),
+                reason="timeout_killed" if is_to else "git_error",
+                duration_ms=(time.perf_counter() - t0) * 1000,
+            )
+        raise
     duration_ms = int((time.perf_counter() - t0) * 1000)
     ag.log_tool_call(
         tool="repo_commit", status="ok", repo=repo, path=str(repo_root),
@@ -186,14 +205,24 @@ def repo_push(
         )
         raise ValueError(str(exc)) from exc
 
-    if clean_branch is None:
-        clean_branch = _run_git(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
-        if not clean_branch or clean_branch == "HEAD":
-            raise ValueError("[git_error] Detached HEAD; pass branch explicitly to push")
-    clamped = max(10, min(int(timeout_s), 300))
-    proc = _run_git(
-        repo_root, ["push", clean_remote, clean_branch], timeout=clamped, for_push=True
-    )
+    try:
+        if clean_branch is None:
+            clean_branch = _run_git(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
+            if not clean_branch or clean_branch == "HEAD":
+                raise ValueError("[git_error] Detached HEAD; pass branch explicitly to push")
+        clamped = max(10, min(int(timeout_s), 300))
+        proc = _run_git(
+            repo_root, ["push", clean_remote, clean_branch], timeout=clamped, for_push=True
+        )
+    except ValueError as exc:
+        is_to = "[timeout_killed]" in str(exc)
+        ag.log_tool_call(
+            tool="repo_push", status="timeout" if is_to else "error",
+            repo=repo, path=str(repo_root),
+            reason="timeout_killed" if is_to else "git_error",
+            duration_ms=(time.perf_counter() - t0) * 1000,
+        )
+        raise
     output = ((proc.stdout or "") + (proc.stderr or "")).strip()
     duration_ms = int((time.perf_counter() - t0) * 1000)
     ag.log_tool_call(

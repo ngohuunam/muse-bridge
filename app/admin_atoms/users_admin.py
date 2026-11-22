@@ -8,6 +8,7 @@ from typing import Any
 
 import app.auth as _auth_mod
 import app.config as _cfg_mod
+import app.sandbox as _sb_mod
 from app.admin_atoms.sandbox_and_backups import save_settings_to_disk
 from app.auth_atoms.user_store import normalize_users, slugify_id
 
@@ -28,7 +29,25 @@ def _gen_token(role: str) -> str:
 
 def _persist(cfg: Any) -> None:
     cfg.users = normalize_users(cfg.users)
+    if cfg is _cfg_mod.settings:
+        users_copy = [dict(u) for u in cfg.users]
+        _auth_mod.auth_guard.settings.users = users_copy
+        _sb_mod.sandbox.settings.users = [dict(u) for u in cfg.users]
     save_settings_to_disk(cfg)
+
+
+def _parse_rate(value: Any) -> int | None:
+    if value is None or str(value).strip() == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError("[invalid_user] rate_limit_per_minute must be an integer between 1 and 5000.")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("[invalid_user] rate_limit_per_minute must be an integer between 1 and 5000.") from exc
+    if parsed < 1 or parsed > 5000:
+        raise ValueError("[invalid_user] rate_limit_per_minute must be between 1 and 5000.")
+    return parsed
 
 
 def _audit(reason: str, user_id: str | None = None) -> None:
@@ -70,6 +89,8 @@ def create_user(body: dict[str, Any], cfg: Any = None) -> dict[str, Any]:
         raise ValueError("[invalid_user] `name` is required and `role` must be guest|user.")
     users = normalize_users(target.users)
     uid = slugify_id(str(body.get("id") or name))
+    if uid == "owner":
+        raise ValueError("[invalid_user] User id `owner` is reserved.")
     if any(u["id"] == uid for u in users):
         raise ValueError(f"[duplicate_user] User id `{uid}` already exists.")
     allowed_raw = body.get("allowed_profiles")
@@ -78,14 +99,14 @@ def create_user(body: dict[str, Any], cfg: Any = None) -> dict[str, Any]:
     profiles = _validate_profiles(target, [slugify_id(p) for p in (allowed_raw or []) if slugify_id(p)])
     if role == "guest" and not profiles:
         raise ValueError("[invalid_user] guest requires at least one profile in allowed_profiles.")
-    rate = body.get("rate_limit_per_minute")
+    rate = _parse_rate(body.get("rate_limit_per_minute"))
     user = {
         "id": uid,
         "name": name,
         "role": role,
         "token": _gen_token(role),
         "allowed_profiles": profiles,
-        "rate_limit_per_minute": int(rate) if rate else None,
+        "rate_limit_per_minute": rate,
         "expires_at": _parse_expiry(body.get("expires_at")),
         "enabled": bool(body.get("enabled", True)),
         "created_at": _now_iso(),
@@ -118,8 +139,11 @@ def update_user(user_id: str, body: dict[str, Any], cfg: Any = None) -> dict[str
     for u in users:
         if u["id"] != slugify_id(user_id):
             continue
-        if "name" in body and str(body.get("name") or "").strip():
-            u["name"] = str(body["name"]).strip()
+        if "name" in body:
+            clean_name = str(body.get("name") or "").strip()
+            if not clean_name:
+                raise ValueError("[invalid_user] `name` must not be empty.")
+            u["name"] = clean_name
         if "allowed_profiles" in body:
             allowed_raw = body.get("allowed_profiles")
             if isinstance(allowed_raw, str):
@@ -133,8 +157,7 @@ def update_user(user_id: str, body: dict[str, Any], cfg: Any = None) -> dict[str
         if "expires_at" in body:
             u["expires_at"] = _parse_expiry(body.get("expires_at"))
         if "rate_limit_per_minute" in body:
-            rate = body.get("rate_limit_per_minute")
-            u["rate_limit_per_minute"] = int(rate) if rate else None
+            u["rate_limit_per_minute"] = _parse_rate(body.get("rate_limit_per_minute"))
         if "enabled" in body:
             u["enabled"] = bool(body.get("enabled"))
         target.users = users

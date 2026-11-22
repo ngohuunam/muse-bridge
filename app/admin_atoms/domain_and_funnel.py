@@ -6,6 +6,8 @@ import os
 import re
 import secrets
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -19,6 +21,8 @@ from app.config import BASE_DIR
 
 DEFAULT_ENV_PATH = BASE_DIR / ".env"
 _HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-:\[\]]{1,250}$")
+_ENV_LOCK = threading.Lock()
+_ENV_TOK_LINE_RE = re.compile(r"^\s*(?:export\s+)?MUSE_BRIDGE_TOKEN\s*=")
 
 
 def _normalize_host_input(raw: str) -> str:
@@ -66,13 +70,15 @@ def detect_tailscale_info() -> dict[str, Any]:
     except (OSError, subprocess.TimeoutExpired):
         pass
 
+    port_str = str(_cfg_mod.settings.port)
+    funnel_lines = funnel_raw.splitlines()
     return {
         "tailscale_ok": tailscale_ok,
         "dns_name": dns_name,
         "tailscale_ips": tailscale_ips,
         "cert_domains": cert_domains,
-        "funnel_mcp_on": "/mcp" in funnel_raw and "8931" in funnel_raw,
-        "funnel_ui_on": "/ui" in funnel_raw and "8931" in funnel_raw,
+        "funnel_mcp_on": any("/mcp" in ln and port_str in ln for ln in funnel_lines),
+        "funnel_ui_on": any("/ui" in ln and port_str in ln for ln in funnel_lines),
         "funnel_status_raw": funnel_raw,
     }
 
@@ -147,37 +153,56 @@ def control_funnel(target: str = "mcp", enable: bool = True) -> dict[str, Any]:
     else:
         cmd = ["tailscale", "funnel", "--set-path", route_path, "off"]
 
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, check=False,
-    )
-    output = (proc.stdout or proc.stderr or "").strip()
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, check=False,
+        )
+        rc = proc.returncode
+        output = (proc.stdout or proc.stderr or "").strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        rc = -1
+        output = str(exc)
     _auth_mod.auth_guard.log_tool_call(
         tool="admin_funnel",
-        status="ok" if proc.returncode == 0 else "error",
+        status="ok" if rc == 0 else "error",
         path=f"{route_path}:{'on' if enable else 'off'}",
-        reason=None if proc.returncode == 0 else output[:120],
+        reason=None if rc == 0 else output[:120],
     )
     return {
         "target": clean_target,
         "enabled": bool(enable),
-        "returncode": proc.returncode,
+        "returncode": rc,
         "output": output,
         "funnel": detect_tailscale_info(),
     }
 
 
 def rotate_bridge_token() -> dict[str, Any]:
-    """Sinh MUSE_BRIDGE_TOKEN 32-byte hex mới, lưu .env và cập nhật nóng trong RAM."""
+    """Sinh MUSE_BRIDGE_TOKEN 32-byte hex mới, lưu nguyên tử .env và cập nhật nóng trong RAM."""
     new_token = secrets.token_hex(32)
     env_path = Path(DEFAULT_ENV_PATH)
-    lines: list[str] = []
-    if env_path.is_file():
-        lines = [
-            ln for ln in env_path.read_text(encoding="utf-8").splitlines()
-            if not ln.strip().startswith("MUSE_BRIDGE_TOKEN=")
-        ]
-    lines.append(f"MUSE_BRIDGE_TOKEN={new_token}")
-    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with _ENV_LOCK:
+        lines: list[str] = []
+        if env_path.is_file():
+            lines = [
+                ln for ln in env_path.read_text(encoding="utf-8-sig").splitlines()
+                if not _ENV_TOK_LINE_RE.match(ln)
+            ]
+        lines.append(f"MUSE_BRIDGE_TOKEN={new_token}")
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_name: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=str(env_path.parent),
+                prefix=".env.", suffix=".tmp", delete=False, newline="\n",
+            ) as fh:
+                tmp_name = fh.name
+                fh.write("\n".join(lines) + "\n")
+            os.replace(tmp_name, env_path)
+        except Exception:
+            if tmp_name and os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
 
     os.environ["MUSE_BRIDGE_TOKEN"] = new_token
     _cfg_mod.settings.token = new_token
@@ -187,16 +212,18 @@ def rotate_bridge_token() -> dict[str, Any]:
 
 
 def execute_kill_switch(rotate_token: bool = True) -> dict[str, Any]:
-    """Tắt Funnel /mcp, tuỳ chọn xoay token mới và ghi audit log."""
-    funnel_res = control_funnel(target="mcp", enable=False)
+    """Tắt cả Funnel /mcp và /ui, tuỳ chọn xoay token mới và ghi audit log."""
+    funnel_mcp = control_funnel(target="mcp", enable=False)
+    funnel_ui = control_funnel(target="ui", enable=False)
     rotated: dict[str, Any] = {}
     if rotate_token:
         rotated = rotate_bridge_token()
     _auth_mod.auth_guard.log_tool_call(tool="admin_kill_switch", status="ok")
     return {
-        "funnel_mcp_disabled": funnel_res["returncode"] == 0,
-        "funnel_output": funnel_res["output"],
+        "funnel_mcp_disabled": funnel_mcp["returncode"] == 0,
+        "funnel_ui_disabled": funnel_ui["returncode"] == 0,
+        "funnel_output": "\n".join(x for x in (funnel_mcp["output"], funnel_ui["output"]) if x),
         "token_rotated": bool(rotate_token),
         "new_token": rotated.get("token"),
-        "funnel": funnel_res["funnel"],
+        "funnel": funnel_ui["funnel"],
     }

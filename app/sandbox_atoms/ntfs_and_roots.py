@@ -49,6 +49,11 @@ def _get_default_profile(self: Any) -> dict[str, Any] | None:
 
 MODE_LEVELS: dict[str, int] = {"read": 0, "write": 1, "delete": 2}
 _PROFILE_MODE_LEVEL: dict[str, int] = {"ro": 0, "rw": 1, "rwd": 2}
+_RESERVED_WIN_NAMES: frozenset[str] = frozenset({
+    "con", "prn", "aux", "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+})
 
 
 def _profile_level(prof: dict[str, Any]) -> int:
@@ -104,7 +109,13 @@ def _check_canonical_scope(self: Any, resolved: Path, mode: str, user: dict[str,
     deepest = 0
     matches = []
     for profile in self.settings.profiles:
-        root = Path(profile["path"]).resolve()
+        raw_prof_path = str(profile.get("path") or "").strip()
+        if not raw_prof_path:
+            continue
+        try:
+            root = Path(raw_prof_path).resolve(strict=False)
+        except (OSError, ValueError):
+            continue
         if _is_relative_ci(resolved, root):
             depth = len(root.parts)
             if depth > deepest:
@@ -146,12 +157,20 @@ def list_profiles(self: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _join_profile_sub(prof_path: str, sub: str) -> str:
+    """Nối subpath tương đối vào profile path, chặn drive-root escape (`//`) & ký tự `:`."""
+    s = sub.lstrip("/")
+    if s and (":" in s or Path(s).is_absolute()):
+        raise SandboxError("invalid_ntfs_path", "Profile subpath must be relative")
+    return str(Path(prof_path) / s) if s else str(Path(prof_path))
+
+
 def resolve_profile_or_path(self: Any, raw_path: str, mode: str = "read") -> str:
     """Giải mã alias @profile / relative path thành đường dẫn tuyệt đối và kiểm tra pause."""
     if not isinstance(raw_path, str) or not raw_path.strip():
         return raw_path
-    if "\x00" in raw_path:
-        raise SandboxError("invalid_ntfs_path", "Null byte forbidden in path")
+    if "\x00" in raw_path or any(ord(ch) < 32 for ch in raw_path):
+        raise SandboxError("invalid_ntfs_path", "Control characters forbidden in path")
 
     text = raw_path.lstrip()
     profiles = list(getattr(self.settings, "profiles", []) or [])
@@ -167,7 +186,7 @@ def resolve_profile_or_path(self: Any, raw_path: str, mode: str = "read") -> str
                 raise SandboxError("profile_not_allowed", "Target is outside the caller's profile scope")
             raise SandboxError("outside_allowed_roots", f"Unknown target profile: @{pid}")
         _assert_profile_scope(user, prof, mode)
-        expanded = str(Path(prof["path"]) / sub) if sub else str(Path(prof["path"]))
+        expanded = _join_profile_sub(prof["path"], sub)
     elif not Path(text).is_absolute():
         norm_rel = text.replace("\\", "/")
         if ":" in norm_rel and not norm_rel.split(":", 1)[0].isdigit():
@@ -175,34 +194,34 @@ def resolve_profile_or_path(self: Any, raw_path: str, mode: str = "read") -> str
             prof = _find_profile_by_id(self, pid)
             if prof is not None:
                 _assert_profile_scope(user, prof, mode)
-                sub = sub.lstrip("/")
-                expanded = str(Path(prof["path"]) / sub) if sub else str(Path(prof["path"]))
+                expanded = _join_profile_sub(prof["path"], sub)
         if expanded == raw_path and profiles:
             head, _, tail = norm_rel.partition("/")
             prof = _find_profile_by_id(self, head)
             if prof is not None:
                 _assert_profile_scope(user, prof, mode)
-                expanded = str(Path(prof["path"]) / tail) if tail else str(Path(prof["path"]))
+                expanded = _join_profile_sub(prof["path"], tail)
             elif not norm_rel.startswith(".."):
                 def_prof = _get_default_profile(self)
                 if def_prof is not None:
                     _assert_profile_scope(_current_user(), def_prof, mode)
-                    expanded = str(Path(def_prof["path"]) / norm_rel)
+                    expanded = _join_profile_sub(def_prof["path"], norm_rel)
 
     return expanded
 
 
 def validate_raw_path(self: Any, raw_path: str) -> str:
-    """Kiểm tra đường dẫn thô chống null byte, NTFS ADS ::$DATA và trailing dot/space."""
+    """Kiểm tra đường dẫn thô chống null byte, control char, UNC, NTFS ADS, reserved name và trailing dot/space."""
     if not isinstance(raw_path, str) or not raw_path.strip():
         raise SandboxError("invalid_ntfs_path", "Path must be a non-empty string")
-    if "\x00" in raw_path:
-        raise SandboxError("invalid_ntfs_path", "Null byte forbidden in path")
-    if raw_path.startswith("\\\\") or raw_path.startswith("//"):
+    if "\x00" in raw_path or any(ord(ch) < 32 for ch in raw_path):
+        raise SandboxError("invalid_ntfs_path", "Control characters forbidden in path")
+    stripped = raw_path.lstrip()
+    if stripped.startswith("\\\\") or stripped.startswith("//"):
         raise SandboxError("invalid_ntfs_path", "UNC network paths are forbidden")
 
-    has_drive = len(raw_path) >= 2 and raw_path[0].isalpha() and raw_path[1] == ":"
-    remainder = raw_path[2:] if has_drive else raw_path
+    has_drive = len(stripped) >= 2 and stripped[0].isalpha() and stripped[1] == ":"
+    remainder = stripped[2:] if has_drive else stripped
     if ":" in remainder:
         raise SandboxError("invalid_ntfs_path", "Colon outside drive prefix (NTFS Alternate Data Streams) is forbidden")
 
@@ -211,6 +230,8 @@ def validate_raw_path(self: Any, raw_path: str) -> str:
             continue
         if seg.endswith(".") or seg.endswith(" "):
             raise SandboxError("invalid_ntfs_path", f"Trailing dot or space forbidden in NTFS segment: {seg!r}")
+        if seg.split(".", 1)[0].lower() in _RESERVED_WIN_NAMES:
+            raise SandboxError("invalid_ntfs_path", f"Reserved Windows device name forbidden: {seg!r}")
     return raw_path
 
 
@@ -280,14 +301,21 @@ def resolve_repo_root(self: Any, repo: str, mode: str = "read") -> Path:
     raw = (repo or "").strip()
     if raw.lower() in ("", "default"):
         def_prof = _get_default_profile(self)
-        if def_prof is not None:
-            _assert_profile_scope(_current_user(), def_prof, mode)
-            return self.resolve_safe_path(def_prof["path"], mode=mode, must_exist=True)
+        if def_prof is None:
+            raise SandboxError("outside_allowed_roots", "No default profile configured")
+        _assert_profile_scope(_current_user(), def_prof, mode)
+        resolved = self.resolve_safe_path(def_prof["path"], mode=mode, must_exist=True)
+        if not resolved.is_dir():
+            raise SandboxError("outside_allowed_roots", f"Profile target is not a directory: {repo!r}")
+        return resolved
     key = raw[1:] if raw.startswith("@") else raw
     prof = _find_profile_by_id(self, key)
     if prof is not None:
         _assert_profile_scope(user, prof, mode)
-        return self.resolve_safe_path(prof["path"], mode=mode, must_exist=True)
+        resolved = self.resolve_safe_path(prof["path"], mode=mode, must_exist=True)
+        if not resolved.is_dir():
+            raise SandboxError("outside_allowed_roots", f"Profile target is not a directory: {repo!r}")
+        return resolved
 
     clean = self.validate_raw_path(raw)
     p = Path(clean)
@@ -300,7 +328,18 @@ def resolve_repo_root(self: Any, repo: str, mode: str = "read") -> Path:
                 candidates.append(rp)
             candidates.append(rp / clean)
 
+    first_scope_err: SandboxError | None = None
     for cand in candidates:
-        if cand.is_dir():
-            return self.resolve_safe_path(str(cand), mode=mode, must_exist=True)
+        try:
+            resolved = self.resolve_safe_path(str(cand), mode=mode, must_exist=True)
+        except SandboxError as exc:
+            if first_scope_err is None and (
+                exc.code != "outside_allowed_roots" or "does not exist" not in exc.message
+            ):
+                first_scope_err = exc
+            continue
+        if resolved.is_dir():
+            return resolved
+    if first_scope_err is not None:
+        raise first_scope_err
     raise SandboxError("outside_allowed_roots", f"Repository {repo!r} not found in allowed {mode} roots")

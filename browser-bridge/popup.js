@@ -55,6 +55,10 @@ $('pingBtn').addEventListener('click', () => {
   save(() => {
     $('status').textContent = 'Đang kiểm tra kết nối...';
     chrome.runtime.sendMessage({ type: 'BRIDGE_PING' }, (res) => {
+      if (chrome.runtime.lastError) {
+        $('status').textContent = '✖ Lỗi Extension: ' + chrome.runtime.lastError.message;
+        return;
+      }
       if (!res || !res.ok) {
         $('status').textContent = '✖ Lỗi kết nối: ' + (res?.error || 'Không phản hồi');
         return;

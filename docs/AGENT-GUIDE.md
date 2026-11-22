@@ -1,6 +1,6 @@
 # 🤖 muse-bridge — Hướng Dẫn Đầy Đủ Cho AI AGENT (Agent Guide)
 
-> **Phiên bản:** `0.6.1` — cập nhật `2026-11-21`
+> **Phiên bản:** `0.6.2` — cập nhật `2026-11-22`
 > Đây là **bản tĩnh đầy đủ** để một agent chưa từng biết gì về máy này đọc xong là làm việc được.
 > Bản **live** (kèm danh sách `@profiles` hiện tại) tải từ `GET /ui/api/skill.md` hoặc nút **⬇ Tải SKILL.md** trên `/ui` — nếu hai bản khác nhau về profile, tin bản live.
 > Hướng dẫn cho **người vận hành**: [`HUMAN-GUIDE.md`](HUMAN-GUIDE.md). Đặc tả kỹ thuật: [`SPEC.md`](../SPEC.md).
@@ -19,7 +19,7 @@
 
 **Token bạn được cấp quyết định role** (mục 2). Không cần biết token admin của chủ máy — dùng token riêng của bạn.
 
-**Kiểm tra nhanh (không cần token):** `GET /healthz` → `{"status":"ok","version":"0.6.1","tools":18}`. `tools` = số tool server đang phục vụ; nếu nhỏ hơn 18 → server đang chạy bản cũ, báo người dùng restart.
+**Kiểm tra nhanh (không cần token):** `GET /healthz` → `{"status":"ok","version":"0.6.2","tools":18}`. `tools` = số tool server đang phục vụ; nếu nhỏ hơn 18 → server đang chạy bản cũ, báo người dùng restart.
 
 ---
 
@@ -162,7 +162,8 @@ Dùng **[AGENT-SKILL.md — Mục 0, Kịch bản 3](AGENT-SKILL.md#kịch-bản
 | `[invalid_base64]` / `[chunk_too_large]` / `[append_requires_existing]` / `[invalid_offset]` | Chunk binary sai | Kiểm base64, chunk ≤ 45 KB, append chỉ khi file đã có |
 | `[invalid_test_path]` / `[timeout_killed]` | `repo_test` path/cờ sai hoặc quá lâu | Chỉ path trong `tests/`; chia nhỏ test |
 | `429 ip_locked` | IP bị khoá do sai token 5 lần | Chờ 60s / nhờ owner mở khoá — **không** tự retry dồn |
-| `429 rate_limited` | Vượt rate/phút | Giảm tần suất, gom lô, chờ |
+| `429 rate_limited` | Vượt rate/phút | Đọc header `Retry-After`, giảm tần suất, gom lô, chờ |
+| REST `400` / `500` (`error_code`) | Payload lỗi REST trả kèm `error_code` có cấu trúc | Đọc trường `error_code` (như `denied_path`, `sha256_mismatch`) để rẽ nhánh đúng |
 | Cold-start timeout lượt gọi đầu qua Funnel | Tunnel chưa thức | Thử lại **1 lần**; lượt 2 bình thường |
 
 **Nguyên tắc:** lỗi `denied`/`403`/`401` = **không retry**; lỗi mạng/timeout cold-start = retry 1 lần; lỗi sha = đọc lại rồi sửa 1 lần.
@@ -183,7 +184,7 @@ Khi bạn chat trên `gemini.google.com` / `chatgpt.com` / `claude.com`… với
 1. Khối lệnh đặt **ở cuối cùng** tin nhắn, không viết thêm chữ phía sau (Extension Auto-Run gửi kết quả ngay).
 2. Mỗi lượt **đúng 1 khối lệnh** → dừng chờ `[MUSE_BRIDGE_RESULT]` → rồi mới làm tiếp.
 3. `old` của `repo_replace` chỉ lấy 1–2 dòng neo (không chép cả file dài).
-4. Alias được tự chuẩn hoá: `repo_search`/`search`/`grep` → `repo_grep`, `list_files`/`ls` → `repo_list`, `read_file`/`cat` → `repo_read`, `edit_file`/`replace` → `repo_replace`, `query`/`regex` → `pattern`, `file_path`/`directory` → `path`, `old_str`/`new_str` → `old`/`new`.
+4. Alias được tự chuẩn hoá trên cả REST lẫn Extension/Userscript (`v0.6.2`, đủ 18 tools): `repo_search`/`search`/`grep` → `repo_grep`, `list_files`/`ls` → `repo_list`, `read_file`/`cat` → `repo_read` (`start_line`/`end_line` → `offset`/`limit`), `edit_file`/`replace` → `repo_replace`, `delete_file`/`rm` → `repo_delete`, `git_commit` → `repo_commit`, `git_push` → `repo_push`, `rename`/`mv` → `repo_move`, `undelete` → `repo_restore`, `read_many` → `repo_read_many` (hỗ trợ chuỗi đơn), `write_many` → `repo_write_many`, `read_binary` → `repo_read_binary`, `upload`/`write_binary` → `repo_write_binary`.
 5. Gặp `[sha256_mismatch]` → gọi `repo_read` lấy sha mới rồi sửa lại (không bỏ qua).
 
 ---
@@ -211,7 +212,7 @@ Khi bạn chat trên `gemini.google.com` / `chatgpt.com` / `claude.com`… với
 ```bash
 # 1) Sống? (không cần token)
 curl -s http://127.0.0.1:8931/healthz
-# {"status":"ok","version":"0.6.1","tools":18}
+# {"status":"ok","version":"0.6.2","tools":18}
 
 # 2) Danh sách đích (thay $TOKEN bằng token của bạn)
 curl -s -X POST "http://127.0.0.1:8931/ui/api/tools/repo_list" \
@@ -241,4 +242,4 @@ MCP (nếu client hỗ trợ): `initialize` → `tools/list` (18 tool) → `tool
 - [ ] Không đụng file ngoài phạm vi; không thêm dependency; không commit khi chưa được yêu cầu.
 - [ ] Nếu là guest/user: chỉ tuyên bố những gì thực sự gọi được bằng token của mình.
 
-*Cập nhật theo server `v0.6.0` (18 tool, 68/68 test). Nếu `/healthz` báo `tools` nhỏ hơn 18 → bạn đang nói chuyện với bản cũ; báo người dùng restart tray.*
+*Cập nhật theo server `v0.6.2` (18 tool, `89/89` test, xem [`AUDIT-REPORT-2026-11-22.md`](AUDIT-REPORT-2026-11-22.md)). Nếu `/healthz` báo `tools` nhỏ hơn 18 → bạn đang nói chuyện với bản cũ; báo người dùng restart tray.*

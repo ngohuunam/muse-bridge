@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
@@ -23,6 +24,23 @@ ADMIN_UI_HTML = _load_ui_html() if _UI_HTML_PATH.is_file() else ""
 
 def _err(exc: Exception, status_code: int = 400) -> JSONResponse:
     return JSONResponse({"error": str(exc)}, status_code=status_code)
+
+
+def _parse_bool(val: Any, default: bool = False) -> bool:
+    """Chuyển đổi giá trị JSON/query sang bool chặt chẽ (tránh bool('false') == True)."""
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return val != 0
+    if isinstance(val, str):
+        norm = val.strip().lower()
+        if norm in {"true", "1", "yes", "on"}:
+            return True
+        if norm in {"false", "0", "no", "off", ""}:
+            return False
+    return bool(val)
 
 
 async def _json_body(request: Request) -> dict[str, Any]:
@@ -48,18 +66,29 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
 
         html_text = _load_ui_html()
         client_host = request.client.host if request.client else ""
-        host_name = (request.headers.get("host") or "").split(":", 1)[0].lower()
+        raw_host = (request.headers.get("host") or "").strip()
+        host_name = (urlparse(f"//{raw_host}").hostname or "").lower() if raw_host else ""
         is_direct_local = (
             client_host in ("127.0.0.1", "::1", "testclient")
-            and host_name in ("127.0.0.1", "localhost", "[::1]")
+            and host_name in ("127.0.0.1", "localhost", "::1")
             and not request.headers.get("x-forwarded-for")
+            and not request.headers.get("forwarded")
+            and not request.headers.get("x-real-ip")
             and request.headers.get("sec-fetch-site", "").lower() != "cross-site"
         )
         local_tok = (_cfg_mod.settings.token or "").strip() if is_direct_local else ""
         if local_tok:
             escaped = html.escape(local_tok, quote=True)
             html_text = html_text.replace("<body>", f'<body data-local-token="{escaped}">', 1)
-        return HTMLResponse(html_text, headers={"Cache-Control": "no-store"})
+        return HTMLResponse(
+            html_text,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
 
     @mcp_instance.custom_route("/favicon.ico", methods=["GET"])
     async def _favicon(_request: Request) -> Response:
@@ -128,7 +157,7 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
             body = await _json_body(request)
             return JSONResponse(update_tailscale_domain(
                 domain=body.get("domain"),
-                auto_detect=bool(body.get("auto_detect", False)),
+                auto_detect=_parse_bool(body.get("auto_detect"), False),
                 extra_hosts=body.get("extra_hosts"),
             ))
         except Exception as exc:
@@ -139,7 +168,7 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
 
         try:
             body = await _json_body(request)
-            return JSONResponse(control_funnel(str(body.get("target", "mcp")), bool(body.get("enable", True))))
+            return JSONResponse(control_funnel(str(body.get("target", "mcp")), _parse_bool(body.get("enable"), True)))
         except Exception as exc:
             return _err(exc)
 
@@ -164,7 +193,7 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
 
         try:
             body = await _json_body(request)
-            return JSONResponse(execute_kill_switch(bool(body.get("rotate_token", True))))
+            return JSONResponse(execute_kill_switch(_parse_bool(body.get("rotate_token"), True)))
         except Exception as exc:
             return _err(exc)
 
@@ -181,8 +210,12 @@ def register_admin_routes(mcp_instance: FastMCP) -> None:
         from app.admin_atoms.sandbox_and_backups import query_audit_logs
 
         qp = request.query_params
+        try:
+            limit_val = int(qp.get("limit", "100"))
+        except ValueError as exc:
+            return _err(exc)
         return JSONResponse(query_audit_logs(
-            limit=int(qp.get("limit", "100")),
+            limit=limit_val,
             status_filter=qp.get("status", ""),
             tool_filter=qp.get("tool", ""),
             search=qp.get("search", ""),

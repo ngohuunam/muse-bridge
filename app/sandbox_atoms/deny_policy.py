@@ -11,6 +11,10 @@ _DENIED_FILE_PATTERNS = (
     ".env",
     "*.env",
     ".env.*",
+    "*.env.*",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
     "providers.json",
     "config.json",
     "*oauth*.json",
@@ -26,6 +30,8 @@ _DENIED_FILE_PATTERNS = (
     "*.key",
     "*.pfx",
     "*.p12",
+    "*.jks",
+    "*.keystore",
     "id_rsa*",
     "id_ed25519*",
     "*.sqlite",
@@ -35,31 +41,8 @@ _DENIED_FILE_PATTERNS = (
     "*.db-shm",
 )
 
-_GIT_EXCLUDE_PATTERNS = (
-    ".env",
-    "*.env",
-    ".env.*",
-    "providers.json",
-    "config.json",
-    "*oauth*.json",
-    "*token*.json",
-    "*oauth*.txt",
-    "*token*.txt",
-    "*cookie*",
-    "*.pem",
-    "*.key",
-    "*.pfx",
-    "*.p12",
-    "id_rsa*",
-    "id_ed25519*",
-    "*.sqlite",
-    "*.sqlite3",
-    "*.db",
-    "*.db-wal",
-    "*.db-shm",
-    "secrets/**",
-    "credentials/**",
-    ".zcode/**",
+_GIT_EXCLUDE_PATTERNS = _DENIED_FILE_PATTERNS + tuple(
+    f"{seg}/**" for seg in sorted(_DENIED_DIR_SEGMENTS)
 )
 
 
@@ -90,10 +73,10 @@ def is_git_read_forbidden(self: Any, resolved_path: Path) -> bool:
 
 
 def build_git_exclude_pathspecs(self: Any) -> list[str]:
-    """Tạo danh sách pathspec :(exclude) cho lệnh git status / git diff."""
+    """Tạo danh sách pathspec :(exclude) cho lệnh git status / git diff / git add."""
     specs: list[str] = []
     for pat in _GIT_EXCLUDE_PATTERNS:
         specs.append(f":(exclude,glob){pat}")
-        if not pat.startswith("**/") and not pat.endswith("/**"):
+        if not pat.startswith("**/"):
             specs.append(f":(exclude,glob)**/{pat}")
     return specs
